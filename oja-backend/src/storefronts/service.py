@@ -13,8 +13,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.exceptions import AppError
 from src.core.responses import PaginatedResponse
 from src.storefronts.schemas import StorefrontCreate, StorefrontOut, StorefrontUpdate
+from src.subscriptions.service import enforce_tenant_quota
 
 INSERT_STOREFRONT_QUERY = text("""
     INSERT INTO storefronts (
@@ -119,6 +121,8 @@ async def create_storefront_service(
         ValueError: If slug or name already taken
     """
 
+    await enforce_tenant_quota(db, tenant_id, "storefronts")
+
     try:
         result = await db.execute(
             INSERT_STOREFRONT_QUERY,
@@ -140,6 +144,8 @@ async def create_storefront_service(
             raise RuntimeError("Failed to create storefront")
 
         return dict(row)
+    except AppError:
+        raise
     except IntegrityError as e:
         if "storefronts_slug_key" in str(e):
             raise ValueError("Storefront slug already taken")
@@ -337,6 +343,8 @@ async def update_storefront_service(
         row = result.mappings().first()
         return dict(row) if row else None
 
+    except AppError:
+        raise
     except IntegrityError as e:
         if "storefronts_slug_key" in str(e):
             raise ValueError("Storefront slug already taken")

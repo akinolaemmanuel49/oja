@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.exceptions import AppError
 from src.core.responses import PaginatedResponse
 from src.products.schemas import (
     ProductCreate,
@@ -26,6 +27,7 @@ from src.products.schemas import (
     VariantOptionInput,
 )
 from src.products.utils import normalize_attributes, normalize_image_urls
+from src.subscriptions.service import enforce_tenant_quota
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SQL Query Definitions
@@ -128,6 +130,8 @@ async def create_product_service(
         ValueError: On validation errors (e.g., missing options, SKU conflicts)
         RuntimeError: On creation failure
     """
+
+    await enforce_tenant_quota(db, tenant_id, "products")
 
     try:
         # ── Prepare main product row ──
@@ -255,6 +259,8 @@ async def create_product_service(
         product["variants"] = variants
         return product
 
+    except AppError:
+        raise
     except IntegrityError as e:
         # Handle unique constraint violations (SKU conflicts, attribute duplicates)
         if any(
@@ -598,6 +604,8 @@ async def update_product_service(
             else None
         )
 
+    except AppError:
+        raise
     except IntegrityError as e:
         # Handle unique constraint violations
         if any(

@@ -1,0 +1,485 @@
+"""Subscription plans, tenant quota enforcement, and Paystack billing service."""
+
+import logging
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Literal, Optional
+
+import httpx
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.core.config import settings
+from src.core.exceptions import (
+    ExternalServiceError,
+    NotFoundError,
+    QuotaExceededError,
+    ValidationError,
+)
+from src.payments.service import paystack_configured
+from src.subscriptions.schemas import (
+    PlanOut,
+    SubscriptionCancelOut,
+    SubscriptionCheckoutOut,
+    TenantSubscriptionOut,
+    TenantUsageOut,
+    UsageMetricOut,
+)
+
+logger = logging.getLogger("oja.subscriptions")
+PAYSTACK_TIMEOUT = httpx.Timeout(20.0)
+
+QuotaResource = Literal["storefronts", "products", "team_members"]
+
+LIST_PLANS_QUERY = text("""
+    SELECT code, name, description, price_monthly_kobo, price_yearly_kobo,
+           currency, paystack_plan_code_monthly, paystack_plan_code_yearly,
+           max_storefronts, max_products, max_team_members,
+           platform_fee_bps, features, is_active
+    FROM subscription_plans
+    WHERE is_active = TRUE
+    ORDER BY price_monthly_kobo ASC
+""")
+
+GET_PLAN_QUERY = text("""
+    SELECT code, name, description, price_monthly_kobo, price_yearly_kobo,
+           currency, paystack_plan_code_monthly, paystack_plan_code_yearly,
+           max_storefronts, max_products, max_team_members,
+           platform_fee_bps, features, is_active
+    FROM subscription_plans
+    WHERE code = :plan_code AND is_active = TRUE
+    LIMIT 1
+""")
+
+ENSURE_SUBSCRIPTION_QUERY = text("""
+    INSERT INTO tenant_subscriptions (tenant_id, plan_code, status, billing_interval)
+    VALUES (:tenant_id, 'free', 'active', 'monthly')
+    ON CONFLICT (tenant_id) DO NOTHING
+""")
+
+GET_TENANT_SUBSCRIPTION_QUERY = text("""
+    SELECT ts.id, ts.tenant_id, ts.plan_code, ts.status, ts.billing_interval,
+           ts.paystack_customer_code, ts.paystack_subscription_code,
+           ts.paystack_email_token, ts.last_payment_reference,
+           ts.current_period_start, ts.current_period_end, ts.cancel_at_period_end,
+           sp.name AS plan_name, sp.description AS plan_description,
+           sp.price_monthly_kobo, sp.price_yearly_kobo, sp.currency,
+           sp.max_storefronts, sp.max_products, sp.max_team_members,
+           sp.platform_fee_bps, sp.features, sp.is_active
+    FROM tenant_subscriptions ts
+    INNER JOIN subscription_plans sp ON sp.code = ts.plan_code
+    WHERE ts.tenant_id = :tenant_id
+    LIMIT 1
+""")
+
+GET_TENANT_USAGE_COUNTS_QUERY = text("""
+    SELECT
+        (SELECT COUNT(*) FROM storefronts
+         WHERE tenant_id = :tenant_id AND status != 'deleted' AND deleted_at IS NULL) AS storefronts_count,
+        (SELECT COUNT(*) FROM products
+         WHERE tenant_id = :tenant_id) AS products_count,
+        (SELECT COUNT(*) FROM users
+         WHERE tenant_id = :tenant_id AND is_active = TRUE) AS team_members_count
+""")
+
+ACTIVATE_SUBSCRIPTION_QUERY = text("""
+    INSERT INTO tenant_subscriptions (
+        tenant_id, plan_code, status, billing_interval,
+        paystack_customer_code, paystack_subscription_code, paystack_email_token,
+        last_payment_reference, current_period_start, current_period_end,
+        cancel_at_period_end, updated_at
+    )
+    VALUES (
+        :tenant_id, :plan_code, :status, :billing_interval,
+        :paystack_customer_code, :paystack_subscription_code, :paystack_email_token,
+        :last_payment_reference, :period_start, :period_end,
+        FALSE, NOW()
+    )
+    ON CONFLICT (tenant_id) DO UPDATE SET
+        plan_code = EXCLUDED.plan_code,
+        status = EXCLUDED.status,
+        billing_interval = EXCLUDED.billing_interval,
+        paystack_customer_code = COALESCE(EXCLUDED.paystack_customer_code, tenant_subscriptions.paystack_customer_code),
+        paystack_subscription_code = COALESCE(EXCLUDED.paystack_subscription_code, tenant_subscriptions.paystack_subscription_code),
+        paystack_email_token = COALESCE(EXCLUDED.paystack_email_token, tenant_subscriptions.paystack_email_token),
+        last_payment_reference = COALESCE(EXCLUDED.last_payment_reference, tenant_subscriptions.last_payment_reference),
+        current_period_start = EXCLUDED.current_period_start,
+        current_period_end = EXCLUDED.current_period_end,
+        cancel_at_period_end = FALSE,
+        updated_at = NOW()
+""")
+
+
+def _paystack_headers() -> Dict[str, str]:
+    return {
+        "Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}",
+        "Content-Type": "application/json",
+    }
+
+
+def _row_to_plan(row: Any) -> PlanOut:
+    features = row["features"] if isinstance(row["features"], list) else []
+    return PlanOut(
+        code=row["code"],
+        name=row["name"],
+        description=row["description"],
+        price_monthly_kobo=int(row["price_monthly_kobo"] or 0),
+        price_yearly_kobo=int(row["price_yearly_kobo"] or 0),
+        currency=row["currency"] or "NGN",
+        max_storefronts=int(row["max_storefronts"]),
+        max_products=int(row["max_products"]),
+        max_team_members=int(row["max_team_members"]),
+        platform_fee_bps=int(row["platform_fee_bps"]),
+        features=[str(f) for f in features],
+        is_active=bool(row["is_active"]),
+    )
+
+
+def _metric(used: int, limit: int) -> UsageMetricOut:
+    return UsageMetricOut(used=used, limit=limit, unlimited=limit < 0)
+
+
+async def list_plans_service(db: AsyncSession) -> List[PlanOut]:
+    result = await db.execute(LIST_PLANS_QUERY)
+    return [_row_to_plan(row) for row in result.mappings()]
+
+
+async def get_tenant_subscription_service(
+    db: AsyncSession, tenant_id: str
+) -> TenantSubscriptionOut:
+    await db.execute(ENSURE_SUBSCRIPTION_QUERY, {"tenant_id": tenant_id})
+    sub_result = await db.execute(
+        GET_TENANT_SUBSCRIPTION_QUERY, {"tenant_id": tenant_id}
+    )
+    row = sub_result.mappings().first()
+    if not row:
+        raise NotFoundError("Subscription configuration not found for tenant")
+
+    counts_result = await db.execute(
+        GET_TENANT_USAGE_COUNTS_QUERY, {"tenant_id": tenant_id}
+    )
+    counts = counts_result.mappings().first() or {}
+
+    features = row["features"] if isinstance(row["features"], list) else []
+    plan = PlanOut(
+        code=row["plan_code"],
+        name=row["plan_name"],
+        description=row["plan_description"],
+        price_monthly_kobo=int(row["price_monthly_kobo"] or 0),
+        price_yearly_kobo=int(row["price_yearly_kobo"] or 0),
+        currency=row["currency"] or "NGN",
+        max_storefronts=int(row["max_storefronts"]),
+        max_products=int(row["max_products"]),
+        max_team_members=int(row["max_team_members"]),
+        platform_fee_bps=int(row["platform_fee_bps"]),
+        features=[str(f) for f in features],
+        is_active=bool(row["is_active"]),
+    )
+
+    usage = TenantUsageOut(
+        storefronts=_metric(int(counts.get("storefronts_count") or 0), plan.max_storefronts),
+        products=_metric(int(counts.get("products_count") or 0), plan.max_products),
+        team_members=_metric(int(counts.get("team_members_count") or 0), plan.max_team_members),
+    )
+
+    return TenantSubscriptionOut(
+        id=row["id"],
+        tenant_id=row["tenant_id"],
+        plan_code=row["plan_code"],
+        plan_name=row["plan_name"],
+        status=row["status"],
+        billing_interval=row["billing_interval"],
+        current_period_start=row["current_period_start"],
+        current_period_end=row["current_period_end"],
+        cancel_at_period_end=bool(row["cancel_at_period_end"]),
+        platform_fee_bps=plan.platform_fee_bps,
+        plan=plan,
+        usage=usage,
+    )
+
+
+def check_quota_limit(
+    *,
+    plan_name: str,
+    plan_code: str,
+    resource: QuotaResource,
+    used: int,
+    limit: int,
+) -> None:
+    """Pure quota check helper (also unit-testable without a database)."""
+    if limit < 0:
+        return
+    if used >= limit:
+        labels = {
+            "storefronts": "storefronts",
+            "products": "products",
+            "team_members": "team members",
+        }
+        label = labels[resource]
+        raise QuotaExceededError(
+            f"Your {plan_name} plan allows up to {limit} {label}. Upgrade your plan in Billing to add more.",
+            details={
+                "resource": resource,
+                "used": used,
+                "limit": limit,
+                "plan_code": plan_code,
+            },
+        )
+
+
+async def enforce_tenant_quota(
+    db: AsyncSession, tenant_id: str, resource: QuotaResource
+) -> None:
+    """Verify the tenant has remaining quota for the target resource."""
+    sub = await get_tenant_subscription_service(db, tenant_id)
+    metric = getattr(sub.usage, resource)
+    check_quota_limit(
+        plan_name=sub.plan_name,
+        plan_code=sub.plan_code,
+        resource=resource,
+        used=metric.used,
+        limit=metric.limit,
+    )
+
+
+async def activate_tenant_plan(
+    db: AsyncSession,
+    *,
+    tenant_id: str,
+    plan_code: str,
+    billing_interval: Literal["monthly", "yearly"],
+    reference: Optional[str] = None,
+    paystack_customer_code: Optional[str] = None,
+    paystack_subscription_code: Optional[str] = None,
+    paystack_email_token: Optional[str] = None,
+) -> None:
+    now = datetime.now(timezone.utc)
+    days = 365 if billing_interval == "yearly" else 30
+    period_end = None if plan_code == "free" else now + timedelta(days=days)
+
+    await db.execute(
+        ACTIVATE_SUBSCRIPTION_QUERY,
+        {
+            "tenant_id": tenant_id,
+            "plan_code": plan_code,
+            "status": "active",
+            "billing_interval": billing_interval,
+            "paystack_customer_code": paystack_customer_code,
+            "paystack_subscription_code": paystack_subscription_code,
+            "paystack_email_token": paystack_email_token,
+            "last_payment_reference": reference,
+            "period_start": now,
+            "period_end": period_end,
+        },
+    )
+
+
+async def initialize_subscription_checkout_service(
+    db: AsyncSession,
+    *,
+    tenant_id: str,
+    user_email: str,
+    plan_code: str,
+    billing_interval: Literal["monthly", "yearly"],
+) -> SubscriptionCheckoutOut:
+    plan_result = await db.execute(GET_PLAN_QUERY, {"plan_code": plan_code})
+    plan_row = plan_result.mappings().first()
+    if not plan_row:
+        raise NotFoundError(f"Subscription plan '{plan_code}' not found")
+
+    reference = f"SUB-{str(tenant_id).replace('-', '')[:8].upper()}-{secrets.token_hex(4).upper()}"
+
+    if plan_code == "free":
+        await activate_tenant_plan(
+            db,
+            tenant_id=tenant_id,
+            plan_code="free",
+            billing_interval=billing_interval,
+            reference=reference,
+        )
+        await db.commit()
+        return SubscriptionCheckoutOut(
+            plan_code="free",
+            billing_interval=billing_interval,
+            reference=reference,
+            authorization_url=None,
+            dev_auto_activated=True,
+            message="Switched to Starter plan.",
+        )
+
+    amount_kobo = int(
+        plan_row["price_yearly_kobo"]
+        if billing_interval == "yearly"
+        else plan_row["price_monthly_kobo"]
+    )
+    paystack_plan_code = (
+        plan_row["paystack_plan_code_yearly"]
+        if billing_interval == "yearly"
+        else plan_row["paystack_plan_code_monthly"]
+    )
+
+    if not paystack_configured():
+        await activate_tenant_plan(
+            db,
+            tenant_id=tenant_id,
+            plan_code=plan_code,
+            billing_interval=billing_interval,
+            reference=reference,
+        )
+        await db.commit()
+        return SubscriptionCheckoutOut(
+            plan_code=plan_code,
+            billing_interval=billing_interval,
+            reference=reference,
+            authorization_url=None,
+            dev_auto_activated=True,
+            message=f"Plan upgraded to {plan_row['name']} (development mode).",
+        )
+
+    callback_url = f"{settings.FRONTEND_APP_URL}/billing?reference={reference}"
+    payload: Dict[str, Any] = {
+        "email": user_email,
+        "amount": amount_kobo,
+        "reference": reference,
+        "callback_url": callback_url,
+        "currency": plan_row["currency"] or "NGN",
+        "metadata": {
+            "type": "tenant_subscription",
+            "tenant_id": str(tenant_id),
+            "plan_code": plan_code,
+            "billing_interval": billing_interval,
+        },
+    }
+    if paystack_plan_code:
+        payload["plan"] = paystack_plan_code
+
+    try:
+        async with httpx.AsyncClient(timeout=PAYSTACK_TIMEOUT) as client:
+            resp = await client.post(
+                f"{settings.PAYSTACK_API_URL}/transaction/initialize",
+                headers=_paystack_headers(),
+                json=payload,
+            )
+        resp.raise_for_status()
+        body = resp.json()
+    except httpx.HTTPError as exc:
+        raise ExternalServiceError(f"Paystack subscription init failed: {exc}") from exc
+
+    if not body.get("status"):
+        raise ExternalServiceError(
+            f"Paystack subscription init rejected: {body.get('message')}"
+        )
+
+    data = body.get("data") or {}
+    return SubscriptionCheckoutOut(
+        plan_code=plan_code,
+        billing_interval=billing_interval,
+        reference=data.get("reference") or reference,
+        authorization_url=data.get("authorization_url"),
+        dev_auto_activated=False,
+        message="Redirecting to Paystack checkout.",
+    )
+
+
+async def verify_subscription_checkout_service(
+    db: AsyncSession,
+    *,
+    tenant_id: str,
+    reference: str,
+    fallback_plan_code: Optional[str] = None,
+    fallback_interval: Optional[Literal["monthly", "yearly"]] = None,
+) -> TenantSubscriptionOut:
+    plan_code = fallback_plan_code
+    billing_interval: Literal["monthly", "yearly"] = fallback_interval or "monthly"
+    customer_code: Optional[str] = None
+
+    if paystack_configured():
+        try:
+            async with httpx.AsyncClient(timeout=PAYSTACK_TIMEOUT) as client:
+                resp = await client.get(
+                    f"{settings.PAYSTACK_API_URL}/transaction/verify/{reference}",
+                    headers=_paystack_headers(),
+                )
+            resp.raise_for_status()
+            body = resp.json()
+        except httpx.HTTPError as exc:
+            raise ExternalServiceError(
+                f"Paystack subscription verification failed: {exc}"
+            ) from exc
+
+        data = body.get("data") or {}
+        if not body.get("status") or data.get("status") != "success":
+            raise ValidationError("Subscription payment has not completed successfully.")
+
+        metadata = data.get("metadata") or {}
+        if metadata.get("tenant_id") and str(metadata["tenant_id"]) != str(tenant_id):
+            raise ValidationError("Payment reference does not belong to this workspace.")
+
+        plan_code = metadata.get("plan_code") or plan_code
+        meta_interval = metadata.get("billing_interval")
+        if meta_interval in ("monthly", "yearly"):
+            billing_interval = meta_interval
+        customer_code = (data.get("customer") or {}).get("customer_code")
+
+    if not plan_code:
+        raise ValidationError("Unable to determine subscription plan for reference.")
+
+    await activate_tenant_plan(
+        db,
+        tenant_id=tenant_id,
+        plan_code=plan_code,
+        billing_interval=billing_interval,
+        reference=reference,
+        paystack_customer_code=customer_code,
+    )
+    await db.commit()
+    return await get_tenant_subscription_service(db, tenant_id)
+
+
+async def cancel_subscription_service(
+    db: AsyncSession, tenant_id: str
+) -> SubscriptionCancelOut:
+    await db.execute(ENSURE_SUBSCRIPTION_QUERY, {"tenant_id": tenant_id})
+    res = await db.execute(GET_TENANT_SUBSCRIPTION_QUERY, {"tenant_id": tenant_id})
+    row = res.mappings().first()
+    if not row:
+        raise NotFoundError("Subscription not found")
+
+    if row["plan_code"] == "free":
+        return SubscriptionCancelOut(
+            status="active",
+            cancel_at_period_end=False,
+            message="You are currently on the Starter (free) plan.",
+        )
+
+    sub_code = row["paystack_subscription_code"]
+    email_token = row["paystack_email_token"]
+    if paystack_configured() and sub_code and email_token:
+        try:
+            async with httpx.AsyncClient(timeout=PAYSTACK_TIMEOUT) as client:
+                resp = await client.post(
+                    f"{settings.PAYSTACK_API_URL}/subscription/disable",
+                    headers=_paystack_headers(),
+                    json={"code": sub_code, "token": email_token},
+                )
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise ExternalServiceError(
+                f"Failed to cancel Paystack subscription: {exc}"
+            ) from exc
+
+    await db.execute(
+        text("""
+            UPDATE tenant_subscriptions
+            SET cancel_at_period_end = TRUE, updated_at = NOW()
+            WHERE tenant_id = :tenant_id
+        """),
+        {"tenant_id": tenant_id},
+    )
+    await db.commit()
+
+    return SubscriptionCancelOut(
+        status=row["status"],
+        cancel_at_period_end=True,
+        message="Subscription scheduled for cancellation at the end of the billing period.",
+    )

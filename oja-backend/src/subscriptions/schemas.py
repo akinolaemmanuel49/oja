@@ -1,0 +1,75 @@
+"""Pydantic schemas for subscription plans, tenant usage, and billing flows."""
+
+from datetime import datetime
+from typing import List, Literal, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class PlanOut(BaseModel):
+    code: str
+    name: str
+    description: Optional[str] = None
+    price_monthly_kobo: int
+    price_yearly_kobo: int
+    currency: str = "NGN"
+    max_storefronts: int
+    max_products: int
+    max_team_members: int
+    platform_fee_bps: int
+    features: List[str] = Field(default_factory=list)
+    is_active: bool = True
+
+
+class UsageMetricOut(BaseModel):
+    used: int
+    limit: int
+    unlimited: bool = False
+
+
+class TenantUsageOut(BaseModel):
+    storefronts: UsageMetricOut
+    products: UsageMetricOut
+    team_members: UsageMetricOut
+
+
+class TenantSubscriptionOut(BaseModel):
+    id: UUID
+    tenant_id: UUID
+    plan_code: str
+    plan_name: str
+    status: str
+    billing_interval: Literal["monthly", "yearly"]
+    current_period_start: Optional[datetime] = None
+    current_period_end: Optional[datetime] = None
+    cancel_at_period_end: bool = False
+    platform_fee_bps: int
+    plan: PlanOut
+    usage: TenantUsageOut
+
+
+class SubscriptionCheckoutIn(BaseModel):
+    plan_code: Literal["free", "growth", "enterprise"]
+    billing_interval: Literal["monthly", "yearly"] = "monthly"
+
+
+class SubscriptionCheckoutOut(BaseModel):
+    plan_code: str
+    billing_interval: Literal["monthly", "yearly"]
+    reference: str
+    authorization_url: Optional[str] = None
+    dev_auto_activated: bool = False
+    message: str
+
+
+class SubscriptionVerifyIn(BaseModel):
+    reference: str = Field(..., min_length=1)
+    plan_code: Optional[Literal["free", "growth", "enterprise"]] = None
+    billing_interval: Optional[Literal["monthly", "yearly"]] = None
+
+
+class SubscriptionCancelOut(BaseModel):
+    status: str
+    cancel_at_period_end: bool
+    message: str

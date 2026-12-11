@@ -14,12 +14,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.exceptions import AppError
 from src.core.responses import PaginatedResponse
 from src.core.security import hash_password
 from src.core.utils import ALPHANUMERIC, ALPHANUMERIC_LOWER, generate_random_string
 from src.groups.schemas import GroupOut
 from src.groups.service import GET_GROUP_BY_ID_QUERY
 from src.permissions.service import list_user_permissions
+from src.subscriptions.service import ENSURE_SUBSCRIPTION_QUERY, enforce_tenant_quota
 from src.users.schemas import UserCreate, UserOut, UserPermissionOut, UserUpdate
 
 INSERT_TENANT_QUERY = text("""
@@ -241,6 +243,9 @@ async def create_user_service(
         ValueError: If email already registered
         RuntimeError: On creation failure
     """
+    if not is_root and tenant_id is not None:
+        await enforce_tenant_quota(db, str(tenant_id), "team_members")
+
     try:
         hashed_pw = hash_password(user_in.password)
 
@@ -305,7 +310,7 @@ async def create_user_service(
                 {"user_id": new_user_id},
             )
 
-        # If we created a tenant, set its owner
+        # If we created a tenant, set its owner and default subscription
         if new_tenant_id is not None:
             await db.execute(
                 UPDATE_TENANT_QUERY,
@@ -313,6 +318,9 @@ async def create_user_service(
                     "owner_id": new_user_id,
                     "tenant_id": new_tenant_id,
                 },
+            )
+            await db.execute(
+                ENSURE_SUBSCRIPTION_QUERY, {"tenant_id": new_tenant_id}
             )
 
         await db.commit()  # Explicitly commit the transaction
@@ -331,6 +339,8 @@ async def create_user_service(
 
         return result
 
+    except AppError:
+        raise
     except IntegrityError as e:
         print(e)
         if "users_email_key" in str(e):
@@ -555,6 +565,8 @@ async def update_user_service(
 
         return {"user": dict(user_row)}
 
+    except AppError:
+        raise
     except IntegrityError as e:
         await db.rollback()
         if "users_email_key" in str(e):
@@ -609,6 +621,8 @@ async def delete_user_service(
 
         return result.scalar_one_or_none()
 
+    except AppError:
+        raise
     except IntegrityError as e:
         await db.rollback()
         raise ValueError("Database constraint violation") from e

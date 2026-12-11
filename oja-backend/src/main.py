@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 
 from asyncpg.exceptions import ForeignKeyViolationError, UniqueViolationError
 from fastapi import Depends, FastAPI, Request
@@ -12,12 +13,17 @@ from src.auth.router import auth_router
 from src.carts.router import cart_router
 from src.core.config import settings
 from src.core.dependencies import get_db
+from src.core.exceptions import AppError
+from src.core.logging import configure_logging
 from src.customers.router import customer_router
 from src.database.engine import engine
 from src.groups.router import group_router
+from src.middleware.rate_limit import RateLimitMiddleware
+from src.middleware.request_context import RequestContextMiddleware
 from src.middleware.wildcard_cors_middleware import WildcardCORSMiddleware
 from src.orders.router import order_router
 from src.payments.router import payment_router
+from src.payments.webhooks import webhook_router
 from src.permissions.router import permissions_router
 from src.products.router import products_router
 from src.storefront_products.router import (
@@ -25,7 +31,11 @@ from src.storefront_products.router import (
     storefront_products_router,
 )
 from src.storefronts.router import storefront_public_router, storefront_router
+from src.subscriptions.router import subscriptions_router
 from src.users.router import user_router
+
+configure_logging(level=settings.LOG_LEVEL, json_logs=settings.is_production)
+logger = logging.getLogger("oja.app")
 
 
 @asynccontextmanager
@@ -60,7 +70,7 @@ app = FastAPI(
 
 origins = settings.ALLOWED_ORIGINS
 
-# Middleware
+# Middleware (outermost runs first: RequestContext -> RateLimit -> CORS)
 app.add_middleware(
     WildcardCORSMiddleware,
     allow_origins=origins,
@@ -68,9 +78,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(
+    RateLimitMiddleware,
+    general_limit=settings.RATE_LIMIT_REQUESTS_PER_MINUTE,
+    auth_limit=settings.RATE_LIMIT_AUTH_PER_MINUTE,
+)
+app.add_middleware(RequestContextMiddleware)
 
 
-# Custom exception handler
+# Custom exception handlers
+@app.exception_handler(AppError)
+async def app_error_handler(request: Request, exc: AppError):
+    request_id = getattr(request.state, "request_id", None)
+    payload = {
+        "detail": exc.message,
+        "code": exc.code,
+        "request_id": request_id,
+    }
+    if exc.details:
+        payload["details"] = exc.details
+    return JSONResponse(status_code=exc.status_code, content=payload)
 @app.exception_handler(IntegrityError)
 async def integrity_error_handler(_: Request, exc: IntegrityError):
     original_exc = exc.orig
@@ -111,8 +138,17 @@ async def http_exception_handler(_: Request, exc: StarletteHTTPException):
 
 
 @app.exception_handler(Exception)
-async def general_exception_handler(_: Request, exc: Exception):
-    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+async def general_exception_handler(request: Request, exc: Exception):
+    request_id = getattr(request.state, "request_id", None)
+    logger.exception("Unhandled error (request_id=%s): %s", request_id, exc)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": "Internal server error",
+            "code": "INTERNAL_ERROR",
+            "request_id": request_id,
+        },
+    )
 
 
 # Register routes
@@ -144,8 +180,26 @@ app.include_router(cart_router, dependencies=[Depends(get_db)])
 app.include_router(order_router, dependencies=[Depends(get_db)])
 # Storefront payment routes
 app.include_router(payment_router, dependencies=[Depends(get_db)])
+# Billing & Subscriptions routes
+app.include_router(subscriptions_router, dependencies=[Depends(get_db)])
+# Paystack webhook routes
+app.include_router(webhook_router, dependencies=[Depends(get_db)])
 
 
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+async def readiness_check():
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return {"status": "ready", "database": "connected"}
+    except Exception as exc:
+        logger.error("Readiness check failed: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "database": "unreachable"},
+        )
