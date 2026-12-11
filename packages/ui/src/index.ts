@@ -25,3 +25,7 @@ export * from "./components/select";
 export * from "./components/sheet";
 export * from "./components/tooltip";
 export * from "./components/toast";
+export * from "./components/command-palette";
+export * from "./components/page-header";
+export * from "./components/stat-card";
+export * from "./components/empty-state";

@@ -1,52 +1,165 @@
+import { useEffect, useMemo, useState } from "react";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Home,
+  Store,
+  Package,
+  ReceiptText,
+  Contact,
+  Users,
+  Group,
+  CreditCard,
+  Plus,
+} from "lucide-react";
+import { CommandPalette, type CommandPaletteItem } from "@oja/ui";
 import { Navbar } from "@/components/DashboardNavbar";
 import { Sidebar } from "@/components/DashboardSidebar";
-import { useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
-import { AnimatePresence, motion } from "motion/react";
+import { useAuth } from "@/hooks/useAuth";
+import { AppHref } from "@/routes/constants";
 
 export const DashboardLayout = () => {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isCommandOpen, setIsCommandOpen] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+  const { userWithPermissions } = useAuth();
 
   useEffect(() => {
-    if (isSidebarOpen) {
-      document.body.style.overflowY = "hidden";
-    } else {
-      document.body.style.overflowY = "";
-    }
-
-    return () => {
-      document.body.style.overflowY = "";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsCommandOpen((prev) => !prev);
+      }
     };
-  }, [isSidebarOpen]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const commandItems = useMemo<CommandPaletteItem[]>(() => {
+    const perms = userWithPermissions?.permissions ?? [];
+    const has = (p?: string) =>
+      !p || perms.includes(p) || perms.includes("*");
+
+    const all: Array<CommandPaletteItem & { permission?: string }> = [
+      {
+        id: "nav-home",
+        label: "Dashboard Overview",
+        group: "Navigation",
+        icon: <Home className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.dashboardHomeRoute),
+      },
+      {
+        id: "nav-storefronts",
+        label: "Storefronts",
+        description: "Manage storefronts, SEO, payments, and designs",
+        group: "Navigation",
+        permission: "storefronts:read",
+        icon: <Store className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.storefrontsRoute),
+      },
+      {
+        id: "nav-products",
+        label: "Products",
+        description: "Catalog, inventory, and variants",
+        group: "Navigation",
+        permission: "products:read",
+        icon: <Package className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.productsRoute),
+      },
+      {
+        id: "nav-orders",
+        label: "Orders",
+        description: "Track and fulfill customer orders",
+        group: "Navigation",
+        permission: "orders:read",
+        icon: <ReceiptText className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.ordersRoute),
+      },
+      {
+        id: "nav-customers",
+        label: "Customers",
+        group: "Navigation",
+        permission: "customers:read",
+        icon: <Contact className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.customersRoute),
+      },
+      {
+        id: "nav-users",
+        label: "Team Users",
+        group: "Organization",
+        permission: "users:read",
+        icon: <Users className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.usersRoute),
+      },
+      {
+        id: "nav-groups",
+        label: "Permission Groups",
+        group: "Organization",
+        permission: "groups:read",
+        icon: <Group className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.groupsRoute),
+      },
+      {
+        id: "nav-billing",
+        label: "Billing & Subscription",
+        description: "Plans, usage quotas, and Paystack billing",
+        group: "Organization",
+        permission: "billing:read",
+        icon: <CreditCard className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.billingRoute),
+      },
+      {
+        id: "action-create-storefront",
+        label: "Create New Storefront",
+        group: "Quick Actions",
+        permission: "storefronts:create",
+        icon: <Plus className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.createStorefrontRoute),
+      },
+      {
+        id: "action-create-product",
+        label: "Create New Product",
+        group: "Quick Actions",
+        permission: "products:create",
+        icon: <Plus className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.createProductRoute),
+      },
+    ];
+
+    return all.filter((item) => has(item.permission));
+  }, [userWithPermissions, navigate]);
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen bg-[#FAFAFB] text-foreground">
       <Navbar
-        onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+        onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
         isOpen={isSidebarOpen}
+        onOpenCommandPalette={() => setIsCommandOpen(true)}
       />
 
-      <div className="flex pt-16">
+      <div className="flex pt-14">
         <Sidebar
           isOpen={isSidebarOpen}
-          onClose={() => setIsSidebarOpen(false)}
+          onClose={() => {
+            if (window.innerWidth < 1024) setIsSidebarOpen(false);
+          }}
         />
 
         <main
           className={`
-            flex-1 p-6 transition-all duration-300
+            flex-1 min-w-0 p-5 sm:p-6 lg:p-8 transition-all duration-200
             ${isSidebarOpen ? "lg:ml-64" : "lg:ml-16"}
           `}
         >
-          <div className="max-w-7xl mx-auto">
+          <div className="mx-auto max-w-7xl">
             <AnimatePresence mode="wait">
               <motion.div
                 key={location.pathname}
-                initial={{ opacity: 0, y: 12 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ type: "spring", damping: 25, stiffness: 300 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16, ease: "easeOut" }}
               >
                 <Outlet />
               </motion.div>
@@ -56,14 +169,18 @@ export const DashboardLayout = () => {
       </div>
 
       {isSidebarOpen && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/90 z-20 lg:hidden"
+        <div
+          className="fixed inset-0 z-20 bg-gray-950/35 backdrop-blur-[1px] lg:hidden"
           onClick={() => setIsSidebarOpen(false)}
         />
       )}
+
+      <CommandPalette
+        open={isCommandOpen}
+        onOpenChange={setIsCommandOpen}
+        items={commandItems}
+        placeholder="Jump to a page or run a quick action..."
+      />
     </div>
   );
 };

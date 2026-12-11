@@ -32,6 +32,8 @@
   /* Semantic tokens */
   --oja-background: #ffffff;
   --oja-foreground: #111827;
+  --oja-surface-subtle: #fafafa;
+  --oja-surface-elevated: #ffffff;
   --oja-muted: #f3f4f6;
   --oja-muted-foreground: #6b7280;
   --oja-card: #ffffff;

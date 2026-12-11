@@ -52,6 +52,9 @@ const OrdersPage = lazy(() => import("@/pages/dashboard/orders/OrdersPage"));
 const CustomersPage = lazy(
   () => import("@/pages/dashboard/customers/CustomersPage"),
 );
+const BillingPage = lazy(
+  () => import("@/pages/dashboard/billing/BillingPage"),
+);
 
 const ProductList = lazy(
   () => import("@/pages/dashboard/products/ProductList"),
@@ -339,6 +342,17 @@ export const protectedRoutes: RouteConfig[] = [
     meta: {
       title: "ọjà - Product Detail",
       description: "View product details",
+    },
+  },
+  // Billing
+  {
+    path: AppHref.billingRoute,
+    element: <BillingPage />,
+    permissions: ["billing:read"],
+    meta: {
+      title: "ọjà - Billing & Plans",
+      description: "Manage subscription tier and usage",
+      canonical: `${window.location.origin}${AppHref.billingRoute}`,
     },
   },
 ];

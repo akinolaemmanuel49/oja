@@ -39,9 +39,10 @@ export default function CustomersPage() {
   const params = useParams<{ storeId: string }>();
   const lockedStoreId = params.storeId;
 
-  const [storefrontFilter, setStorefrontFilter] = useState(
+  const [storefrontFilterState, setStorefrontFilter] = useState(
     lockedStoreId ?? "all",
   );
+  const storefrontFilter = lockedStoreId ?? storefrontFilterState;
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -53,10 +54,6 @@ export default function CustomersPage() {
     }, 250);
     return () => clearTimeout(t);
   }, [searchInput]);
-
-  useEffect(() => {
-    if (lockedStoreId) setStorefrontFilter(lockedStoreId);
-  }, [lockedStoreId]);
 
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],

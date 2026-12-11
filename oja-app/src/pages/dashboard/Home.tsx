@@ -1,188 +1,280 @@
-import { useAuth } from "@/hooks/useAuth";
-import { Card } from "@oja/ui";
-import { Store, Package, Users, GroupIcon, ArrowUpRight } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { getDashboardData } from "@/api/analytics/getDashboardData";
 import { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Store,
+  Package,
+  Users,
+  Group as GroupIcon,
+  Plus,
+  ArrowRight,
+  CreditCard,
+  ReceiptText,
+} from "lucide-react";
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  PageHeader,
+  Progress,
+  StatCard,
+} from "@oja/ui";
+import { AnimatedNumber, Stagger, StaggerItem } from "@oja/motion-design";
+import { useAuth } from "@/hooks/useAuth";
+import { getDashboardData } from "@/api/analytics/getDashboardData";
+import { fetchSubscription } from "@/api/billing/fetchSubscription";
 import { AppLoader } from "@/components/loaders/AppLoader";
-import { MotionCard, AnimatedNumber, Stagger, StaggerItem, FadeUp } from "@oja/motion-design";
-import { motion } from "motion/react";
+import { AppHref } from "@/routes/constants";
 
 export default function DashboardHome() {
   const { userWithPermissions, isLoading: isLoadingAuth } = useAuth();
+  const navigate = useNavigate();
 
-  const { data, isLoading: isLoadingDashboard } = useQuery({
+  const perms = userWithPermissions?.permissions ?? [];
+  const has = (p: string) => perms.includes(p) || perms.includes("*");
+
+  const { data: dashboardData, isLoading: isLoadingDashboard } = useQuery({
     queryKey: ["analytics-dashboard"],
     queryFn: getDashboardData,
-    enabled: !!userWithPermissions?.user,
+    enabled: Boolean(userWithPermissions?.user),
   });
 
-  const dashboardData = useMemo(() => {
-    if (!data) return null;
-    return data;
-  }, [data]);
+  const canReadBilling = has("billing:read");
+  const { data: subscription } = useQuery({
+    queryKey: ["billing-subscription"],
+    queryFn: fetchSubscription,
+    enabled: Boolean(userWithPermissions?.user && canReadBilling),
+    retry: false,
+  });
 
-  const cards = [
-    {
-      title: "Storefronts",
-      permission: "storefronts:read",
-      icon: <Store className="h-5 w-5 text-blue-500" />,
-      count: dashboardData?.TotalActiveStorefrontsCount,
-      subtitle: "Active storefronts",
-      href: "/storefronts",
-    },
-    {
-      title: "Products",
-      permission: "products:read",
-      icon: <Package className="h-5 w-5 text-emerald-500" />,
-      count: dashboardData?.TotalVisibleProductsCount,
-      subtitle: "Products in catalog",
-      href: "/products",
-    },
-    {
-      title: "Users",
-      permission: "users:read",
-      icon: <Users className="h-5 w-5 text-violet-500" />,
-      count: dashboardData?.TotalUsersCount,
-      subtitle: "Members of your organization",
-      href: "/users",
-    },
-    {
-      title: "Groups",
-      permission: "groups:read",
-      icon: <GroupIcon className="h-5 w-5 text-amber-500" />,
-      count: dashboardData?.TotalGroupsCount,
-      subtitle: "Groups in your organization",
-      href: "/groups",
-    },
-  ];
+  const kpiCards = useMemo(() => {
+    const all = [
+      {
+        title: "Active Storefronts",
+        permission: "storefronts:read",
+        icon: <Store className="h-4 w-4" />,
+        count: dashboardData?.TotalActiveStorefrontsCount ?? 0,
+        subtitle: "Published & live stores",
+        href: AppHref.storefrontsRoute,
+      },
+      {
+        title: "Catalog Products",
+        permission: "products:read",
+        icon: <Package className="h-4 w-4" />,
+        count: dashboardData?.TotalVisibleProductsCount ?? 0,
+        subtitle: "Visible across storefronts",
+        href: AppHref.productsRoute,
+      },
+      {
+        title: "Team Members",
+        permission: "users:read",
+        icon: <Users className="h-4 w-4" />,
+        count: dashboardData?.TotalUsersCount ?? 0,
+        subtitle: "Organization seats",
+        href: AppHref.usersRoute,
+      },
+      {
+        title: "Permission Groups",
+        permission: "groups:read",
+        icon: <GroupIcon className="h-4 w-4" />,
+        count: dashboardData?.TotalGroupsCount ?? 0,
+        subtitle: "Role access policies",
+        href: AppHref.groupsRoute,
+      },
+    ];
+    return all.filter((c) => has(c.permission));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dashboardData, perms]);
 
-  const visibleCards = cards.filter((c) =>
-    userWithPermissions?.permissions.includes(c.permission),
-  );
-
-  const actionItems = [
+  const quickActions = [
     {
+      label: "Create a storefront",
+      description: "Set up a custom branded store and Paystack settlement",
+      href: AppHref.createStorefrontRoute,
       permission: "storefronts:create",
-      label: "Add storefronts to sell your products",
+      icon: <Store className="h-4 w-4 text-blue-600" />,
     },
     {
+      label: "Add a catalog product",
+      description: "Simple or multi-attribute variant products with SKUs",
+      href: AppHref.createProductRoute,
       permission: "products:create",
-      label: "Add products to your catalog",
+      icon: <Package className="h-4 w-4 text-emerald-600" />,
     },
     {
-      permission: "users:create",
-      label: "Add team members to collaborate",
+      label: "Review orders",
+      description: "Inspect recent customer orders and update fulfillment status",
+      href: AppHref.ordersRoute,
+      permission: "orders:read",
+      icon: <ReceiptText className="h-4 w-4 text-violet-600" />,
     },
     {
-      permission: "groups:create",
-      label: "Add groups to organize your team",
+      label: "Manage billing & plan",
+      description: "Monitor resource quotas and switch subscription tiers",
+      href: AppHref.billingRoute,
+      permission: "billing:read",
+      icon: <CreditCard className="h-4 w-4 text-amber-600" />,
     },
-  ];
-
-  const visibleActions = actionItems.filter((item) =>
-    userWithPermissions?.permissions.includes(item.permission),
-  );
+  ].filter((a) => has(a.permission));
 
   if (isLoadingAuth || isLoadingDashboard) {
     return (
-      <div className="flex h-screen items-center justify-center">
+      <div className="flex h-64 items-center justify-center">
         <AppLoader />
       </div>
     );
   }
 
   return (
-    <div className="p-6 lg:p-8">
-      {/* Welcome hero */}
-      <FadeUp>
-        <div className="mb-8">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            Welcome back, {userWithPermissions?.user?.first_name}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Here's an overview of your organization.
-          </p>
-        </div>
-      </FadeUp>
-
-      {/* Stats Grid */}
-      <Stagger className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        {visibleCards.map((c) => (
-          <StaggerItem key={c.title}>
-            <MotionCard className="border-border bg-card p-5">
-              <div className="flex items-center justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent">
-                  {c.icon}
-                </div>
-                <ArrowUpRight className="h-4 w-4 text-muted-foreground/50" />
-              </div>
-              <div className="mt-4 text-2xl font-semibold tracking-tight">
-                <AnimatedNumber value={c.count ?? 0} />
-              </div>
-              <p className="text-sm font-medium text-foreground">{c.title}</p>
-              <p className="text-xs text-muted-foreground">{c.subtitle}</p>
-              <motion.a
-                href={c.href}
-                className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary"
-                whileHover={{ x: 3 }}
-                transition={{ type: "spring", stiffness: 300, damping: 20 }}
+    <div className="space-y-8">
+      <PageHeader
+        title={`Welcome back, ${userWithPermissions?.user?.first_name ?? "there"}`}
+        description="Real-time overview of your storefronts, catalog, and organization."
+        actions={
+          <>
+            {has("products:create") && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate(AppHref.createProductRoute)}
               >
-                Manage <span aria-hidden>→</span>
-              </motion.a>
-            </MotionCard>
+                <Plus className="h-4 w-4" />
+                New Product
+              </Button>
+            )}
+            {has("storefronts:create") && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => navigate(AppHref.createStorefrontRoute)}
+              >
+                <Plus className="h-4 w-4" />
+                New Storefront
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {/* KPI Row */}
+      <Stagger className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {kpiCards.map((c) => (
+          <StaggerItem key={c.title}>
+            <StatCard
+              label={c.title}
+              value={<AnimatedNumber value={c.count} />}
+              subtitle={c.subtitle}
+              icon={c.icon}
+              onClick={() => navigate(c.href)}
+            />
           </StaggerItem>
         ))}
       </Stagger>
 
-      {/* Welcome Section */}
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.4, type: "spring", damping: 25, stiffness: 300 }}
-        className="mt-10"
-      >
-        <Card className="bg-card p-6">
-          {userWithPermissions?.permissions &&
-          userWithPermissions.permissions.length > 0 ? (
-            <>
-              <h2 className="text-base font-semibold">Quick start</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Here's what you can do with your current permissions:
+      {/* Main Split: Quick Actions + Workspace Plan */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2 border-border/80">
+          <CardHeader>
+            <CardTitle>Quick Actions</CardTitle>
+            <CardDescription>
+              Common workflows across your commerce workspace (or press{" "}
+              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+                ⌘K
+              </kbd>{" "}
+              anytime).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2">
+            {quickActions.length > 0 ? (
+              quickActions.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => navigate(item.href)}
+                  className="group flex items-start justify-between gap-3 rounded-lg border border-border/80 bg-background p-4 text-left transition-all hover:border-gray-300 hover:shadow-xs"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/40">
+                      {item.icon}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-foreground">
+                        {item.label}
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">
+                        {item.description}
+                      </p>
+                    </div>
+                  </div>
+                  <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                </button>
+              ))
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No workspace actions are enabled for your role yet.
               </p>
-              <div className="mt-4 space-y-2">
-                {visibleActions.length > 0 ? (
-                  visibleActions.map((item, i) => (
-                    <motion.p
-                      key={item.permission}
-                      initial={{ opacity: 0, x: -12 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{
-                        delay: 0.5 + i * 0.08,
-                        type: "spring",
-                        damping: 25,
-                        stiffness: 300,
-                      }}
-                      className="flex items-center gap-2 text-sm text-muted-foreground"
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                      {item.label}
-                    </motion.p>
-                  ))
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    You have no actions available.
-                  </p>
-                )}
-              </div>
-            </>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Welcome! You have no permissions assigned yet.
-            </p>
-          )}
+            )}
+          </CardContent>
         </Card>
-      </motion.div>
+
+        {subscription && (
+          <Card className="border-border/80">
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <CardTitle>Plan & Quotas</CardTitle>
+                <Badge variant="secondary">{subscription.plan_name}</Badge>
+              </div>
+              <CardDescription>
+                Platform fee:{" "}
+                <span className="font-medium text-foreground tabular-nums">
+                  {(subscription.platform_fee_bps / 100).toFixed(2)}%
+                </span>{" "}
+                per order
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {(
+                [
+                  ["Storefronts", subscription.usage.storefronts],
+                  ["Products", subscription.usage.products],
+                  ["Team Seats", subscription.usage.team_members],
+                ] as const
+              ).map(([label, metric]) => {
+                const pct = metric.unlimited
+                  ? 18
+                  : metric.limit > 0
+                    ? Math.min(100, Math.round((metric.used / metric.limit) * 100))
+                    : 100;
+                return (
+                  <div key={label} className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-muted-foreground">{label}</span>
+                      <span className="tabular-nums font-medium text-foreground">
+                        {metric.used} /{" "}
+                        {metric.unlimited ? "∞" : metric.limit}
+                      </span>
+                    </div>
+                    <Progress value={pct} max={100} />
+                  </div>
+                );
+              })}
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={() => navigate(AppHref.billingRoute)}
+              >
+                Manage Billing
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </div>
   );
 }
