@@ -7,6 +7,7 @@ COPY package.json package-lock.json ./
 COPY packages/ui/package.json ./packages/ui/
 COPY packages/data/package.json ./packages/data/
 COPY packages/motion-design/package.json ./packages/motion-design/
+COPY packages/storefront-renderer/package.json ./packages/storefront-renderer/
 COPY oja-storefront/package.json ./oja-storefront/
 RUN npm ci && \
     R=$(node -p "require('./node_modules/rollup/package.json').version") && \

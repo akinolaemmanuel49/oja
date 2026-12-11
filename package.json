@@ -10,8 +10,10 @@
     "install:all": "npm install --workspaces --include-workspace-root",
     "build:app": "npm run build --workspace=oja-app",
     "build:storefront": "npm run build --workspace=oja-storefront",
+    "build:all": "npm run build:app && npm run build:storefront",
     "lint:app": "npm run lint --workspace=oja-app",
-    "lint:storefront": "npm run lint --workspace=oja-storefront"
+    "lint:storefront": "npm run lint --workspace=oja-storefront",
+    "lint:all": "npm run lint:app && npm run lint:storefront"
   },
   "allowScripts": {},
   "dependencies": {

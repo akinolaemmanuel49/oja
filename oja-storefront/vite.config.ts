@@ -17,6 +17,7 @@ export default defineConfig({
     alias: {
       "@": path.resolve(__dirname, "./src"),
       "@oja/motion-design": path.resolve(__dirname, "../packages/motion-design/src"),
+      "@oja/storefront-renderer": path.resolve(__dirname, "../packages/storefront-renderer/src"),
       "@oja/ui": path.resolve(__dirname, "../packages/ui/src"),
       "@oja/data": path.resolve(__dirname, "../packages/data/src"),
     },
