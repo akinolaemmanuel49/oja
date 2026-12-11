@@ -29,7 +29,7 @@ logger = logging.getLogger("oja.orders")
 
 GET_STOREFRONT_TENANT_QUERY = text("""
     SELECT id, name, slug, tenant_id,
-           paystack_subaccount_code,
+           paystack_subaccount_code
     FROM storefronts
     WHERE id = :storefront_id AND status = 'active' AND deleted_at IS NULL
     LIMIT 1
@@ -242,15 +242,15 @@ async def _initialize_paystack(
     if subaccount_code:
         body["subaccount"] = subaccount_code
 
-    response = httpx.post(
-        f"{settings.PAYSTACK_API_URL}/transaction/initialize",
-        headers={
-            "Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}",
-            "Content-Type": "application/json",
-        },
-        json=body,
-        timeout=20.0,
-    )
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        response = await client.post(
+            f"{settings.PAYSTACK_API_URL}/transaction/initialize",
+            headers={
+                "Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+        )
     response.raise_for_status()
     payload = response.json()
     if not payload.get("status"):
@@ -267,13 +267,13 @@ async def _verify_paystack(reference: str) -> bool:
     if not _paystack_configured():
         return True  # development fallback
 
-    response = httpx.get(
-        f"{settings.PAYSTACK_API_URL}/transaction/verify/{reference}",
-        headers={
-            "Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}",
-        },
-        timeout=20.0,
-    )
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        response = await client.get(
+            f"{settings.PAYSTACK_API_URL}/transaction/verify/{reference}",
+            headers={
+                "Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}",
+            },
+        )
     response.raise_for_status()
     payload = response.json()
     return bool(payload.get("status") and (payload.get("data") or {}).get("status") == "success")

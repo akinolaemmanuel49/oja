@@ -40,12 +40,12 @@ def _paystack_headers() -> Dict[str, str]:
 
 async def list_banks_service() -> List[BankOut]:
     """List NGN settlement banks available for subaccount creation."""
-    response = httpx.get(
-        f"{settings.PAYSTACK_API_URL}/bank",
-        headers=_paystack_headers(),
-        params={"currency": "NGN", "perPage": 100},
-        timeout=PAYSTACK_TIMEOUT,
-    )
+    async with httpx.AsyncClient(timeout=PAYSTACK_TIMEOUT) as client:
+        response = await client.get(
+            f"{settings.PAYSTACK_API_URL}/bank",
+            headers=_paystack_headers(),
+            params={"currency": "NGN", "perPage": 100},
+        )
     response.raise_for_status()
     payload = response.json()
     if not payload.get("status"):
@@ -65,17 +65,17 @@ async def _create_paystack_subaccount(
     bank_code: str,
     account_number: str,
 ) -> Dict[str, Any]:
-    response = httpx.post(
-        f"{settings.PAYSTACK_API_URL}/subaccount",
-        headers=_paystack_headers(),
-        json={
-            "business_name": business_name,
-            "settlement_bank": bank_code,
-            "account_number": account_number,
-            "percentage_charge": 0.0,
-        },
-        timeout=PAYSTACK_TIMEOUT,
-    )
+    async with httpx.AsyncClient(timeout=PAYSTACK_TIMEOUT) as client:
+        response = await client.post(
+            f"{settings.PAYSTACK_API_URL}/subaccount",
+            headers=_paystack_headers(),
+            json={
+                "business_name": business_name,
+                "settlement_bank": bank_code,
+                "account_number": account_number,
+                "percentage_charge": 0.0,
+            },
+        )
     response.raise_for_status()
     payload = response.json()
     if not payload.get("status"):
@@ -94,16 +94,16 @@ async def _update_paystack_subaccount(
     bank_code: str,
     account_number: str,
 ) -> Dict[str, Any]:
-    response = httpx.put(
-        f"{settings.PAYSTACK_API_URL}/subaccount/{subaccount_code}",
-        headers=_paystack_headers(),
-        json={
-            "business_name": business_name,
-            "settlement_bank": bank_code,
-            "account_number": account_number,
-        },
-        timeout=PAYSTACK_TIMEOUT,
-    )
+    async with httpx.AsyncClient(timeout=PAYSTACK_TIMEOUT) as client:
+        response = await client.put(
+            f"{settings.PAYSTACK_API_URL}/subaccount/{subaccount_code}",
+            headers=_paystack_headers(),
+            json={
+                "business_name": business_name,
+                "settlement_bank": bank_code,
+                "account_number": account_number,
+            },
+        )
     response.raise_for_status()
     payload = response.json()
     if not payload.get("status"):
@@ -117,11 +117,11 @@ async def _update_paystack_subaccount(
 
 
 async def _fetch_paystack_subaccount(subaccount_code: str) -> Dict[str, Any]:
-    response = httpx.get(
-        f"{settings.PAYSTACK_API_URL}/subaccount/{subaccount_code}",
-        headers=_paystack_headers(),
-        timeout=PAYSTACK_TIMEOUT,
-    )
+    async with httpx.AsyncClient(timeout=PAYSTACK_TIMEOUT) as client:
+        response = await client.get(
+            f"{settings.PAYSTACK_API_URL}/subaccount/{subaccount_code}",
+            headers=_paystack_headers(),
+        )
     response.raise_for_status()
     payload = response.json()
     if not payload.get("status"):

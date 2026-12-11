@@ -93,6 +93,16 @@ class Settings(BaseSettings):
         description="Paystack API base URL",
         default="https://api.paystack.co",
     )
+    PAYSTACK_WEBHOOK_SECRET: str = Field(
+        description="Optional override secret for Paystack webhook HMAC verification",
+        default="",
+    )
+
+    # Observability & Security
+    LOG_LEVEL: str = Field(default="INFO")
+    RATE_LIMIT_ENABLED: bool = Field(default=True)
+    RATE_LIMIT_REQUESTS_PER_MINUTE: int = Field(default=180)
+    RATE_LIMIT_AUTH_PER_MINUTE: int = Field(default=30)
 
     # Frontend URLs (used for email links / payment callbacks)
     FRONTEND_APP_URL: str = Field(
