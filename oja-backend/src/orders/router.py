@@ -145,20 +145,23 @@ async def list_all_orders(
 
 @order_router.get("/manage", response_model=List[StorefrontOrderOut])
 async def list_storefront_orders(
-    storefront_id: str,
+    storefront_id: Optional[str] = Query(
+        None, description="Restrict to one storefront; omit for all tenant storefronts"
+    ),
     status: Optional[str] = Query(None, pattern="^(pending|paid|processing|completed|cancelled|failed)$"),
+    payment_domain: Optional[str] = Query(None, pattern="^(test|live)$"),
     current_user: dict = Depends(require_permission("orders:read")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Order list for storefront staff within one tenant storefront."""
+    """Order list for storefront staff within one tenant (optionally one storefront)."""
     tenant_id = current_user.get("tenant_id")
     if not tenant_id:
         raise HTTPException(403, "No tenant associated with user")
-    if not await storefront_exists_service(db, storefront_id):
+    if storefront_id and not await storefront_exists_service(db, storefront_id):
         raise HTTPException(status_code=404, detail="Storefront not found")
 
     rows = await list_storefront_orders_service(
-        db, tenant_id, storefront_id, status
+        db, tenant_id, storefront_id, status, payment_domain
     )
     return rows
 

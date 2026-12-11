@@ -4,7 +4,7 @@ Customer (storefront membership) auth routes.
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.customer_session import (
@@ -12,9 +12,11 @@ from src.core.customer_session import (
     destroy_customer_session,
     get_current_customer_session,
 )
-from src.core.dependencies import get_db
+from src.core.dependencies import get_current_user, get_db, require_permission
+from src.core.responses import PaginatedResponse
 from src.customers.dependencies import get_device_id
 from src.customers.schemas import (
+    CustomerManageOut,
     CustomerMe,
     CustomerSendCode,
     CustomerVerifyCode,
@@ -22,9 +24,12 @@ from src.customers.schemas import (
 )
 from src.customers.service import (
     get_customer_profile_service,
+    get_tenant_customer_service,
+    list_tenant_customers_service,
     send_login_code_service,
     verify_login_code_service,
 )
+from src.storefronts.service import storefront_exists_service
 
 customer_router = APIRouter(prefix="/customers", tags=["Customers"])
 
@@ -108,3 +113,43 @@ async def me(
         raise HTTPException(status_code=404, detail="Customer not found")
 
     return CustomerMe(**profile)
+
+
+@customer_router.get("/manage", response_model=PaginatedResponse[CustomerManageOut])
+async def manage_customers(
+    storefront_id: Optional[str] = Query(
+        None, description="Restrict to one storefront; omit for all tenant storefronts"
+    ),
+    search: str = Query("", description="Search by email or name"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=200),
+    current_user: dict = Depends(require_permission("customers:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Dashboard customer list scoped to the dashboard user's tenant."""
+    tenant_id = current_user.get("tenant_id")
+    if not tenant_id:
+        raise HTTPException(403, "No tenant associated with user")
+    if storefront_id and not await storefront_exists_service(db, storefront_id):
+        raise HTTPException(status_code=404, detail="Storefront not found")
+
+    return await list_tenant_customers_service(
+        db, tenant_id, storefront_id, search, page, page_size
+    )
+
+
+@customer_router.get("/manage/{customer_id}", response_model=CustomerManageOut)
+async def manage_customer_detail(
+    customer_id: str,
+    current_user: dict = Depends(require_permission("customers:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Dashboard customer detail scoped to the dashboard user's tenant."""
+    tenant_id = current_user.get("tenant_id")
+    if not tenant_id:
+        raise HTTPException(403, "No tenant associated with user")
+
+    customer = await get_tenant_customer_service(db, tenant_id, customer_id)
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return customer

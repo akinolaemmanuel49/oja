@@ -34,6 +34,7 @@ export type StorefrontOrder = {
   customer_name?: string | null;
   payment_reference?: string | null;
   payment_gateway?: string | null;
+  payment_domain?: "test" | "live" | null;
   note?: string | null;
   storefront_id: string;
   storefront_name?: string | null;

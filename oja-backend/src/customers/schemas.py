@@ -2,6 +2,7 @@
 Pydantic schemas for storefront customer (membership) auth.
 """
 
+from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
@@ -66,3 +67,22 @@ class CustomerMe(BaseModel):
 
     customer: CustomerOut
     platform_customer: Optional[PlatformCustomerOut] = None
+
+
+class CustomerManageOut(BaseModel):
+    """Dashboard view of a storefront customer with order activity."""
+
+    id: UUID
+    email: str
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    phone: Optional[str] = None
+    is_active: bool = True
+    created_at: datetime
+    updated_at: datetime
+    storefront_id: UUID
+    storefront_name: str
+    storefront_slug: str
+    order_count: int = 0
+    total_spent: float = 0
+    last_order_at: Optional[datetime] = None

@@ -48,6 +48,10 @@ const StorefrontOrders = lazy(
 const StorefrontOrderDetail = lazy(
   () => import("@/pages/dashboard/storefronts/StorefrontOrderDetail"),
 );
+const OrdersPage = lazy(() => import("@/pages/dashboard/orders/OrdersPage"));
+const CustomersPage = lazy(
+  () => import("@/pages/dashboard/customers/CustomersPage"),
+);
 
 const ProductList = lazy(
   () => import("@/pages/dashboard/products/ProductList"),
@@ -263,6 +267,38 @@ export const protectedRoutes: RouteConfig[] = [
     permissions: ["orders:read"],
     meta: {
       title: "ọjà - Order Detail",
+      noIndex: true,
+    },
+  },
+  // Orders
+  {
+    path: AppHref.ordersRoute,
+    element: <OrdersPage />,
+    permissions: ["orders:read"],
+    meta: {
+      title: "ọjà - Orders",
+      description: "Manage orders across storefronts",
+      canonical: `${window.location.origin}${AppHref.ordersRoute}`,
+    },
+  },
+  // Customers
+  {
+    path: AppHref.customersRoute,
+    element: <CustomersPage />,
+    permissions: ["customers:read"],
+    meta: {
+      title: "ọjà - Customers",
+      description: "Manage customers across storefronts",
+      canonical: `${window.location.origin}${AppHref.customersRoute}`,
+    },
+  },
+  {
+    path: "/storefronts/:storeId/customers",
+    element: <CustomersPage />,
+    permissions: ["customers:read"],
+    meta: {
+      title: "ọjà - Storefront Customers",
+      description: "Manage customers for a storefront",
       noIndex: true,
     },
   },

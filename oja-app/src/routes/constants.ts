@@ -26,6 +26,10 @@ export const ProtectedHref = {
   storefrontOrdersRoute: (storeId = ":id") => `/storefronts/${storeId}/orders`,
   storefrontOrderDetailRoute: (storeId = ":id", orderId = ":orderId") =>
     `/storefronts/${storeId}/orders/${orderId}`,
+  ordersRoute: "/orders",
+  customersRoute: "/customers",
+  storefrontCustomersRoute: (storeId = ":id") =>
+    `/storefronts/${storeId}/customers`,
   productsRoute: "/products",
   createProductRoute: "/products/create",
   editProductRoute: (productId = ":id") => `/products/${productId}/edit`,

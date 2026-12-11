@@ -76,6 +76,7 @@ class StorefrontOrderOut(BaseModel):
     customer_name: Optional[str] = None
     payment_reference: Optional[str] = None
     payment_gateway: Optional[str] = None
+    payment_domain: Optional[str] = None
     note: Optional[str] = None
     storefront_id: UUID
     storefront_name: Optional[str] = None

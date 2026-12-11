@@ -19,6 +19,7 @@ export type Storefront = {
   og_image?: string;
   favicon?: string;
   deleted_at?: string;
+  paystack_subaccount_code?: string | null;
   created_at: string;
   updated_at: string;
 };

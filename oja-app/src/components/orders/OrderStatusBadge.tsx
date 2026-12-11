@@ -1,20 +1,27 @@
-import { ORDER_STATUS_LABELS, type OrderStatus } from "@/types/order";
+import { cn } from "@oja/ui";
+import { Badge } from "@oja/ui";
+import type { OrderStatus } from "@/types/order";
+import { ORDER_STATUS_LABELS } from "@/types/order";
+import { STATUS_BADGE_VARIANT, STATUS_META } from "./orderStatus";
 
-const STATUS_BADGE_CLASSES: Record<OrderStatus, string> = {
-  pending: "bg-amber-100 text-amber-700",
-  paid: "bg-blue-100 text-blue-700",
-  processing: "bg-indigo-100 text-indigo-700",
-  completed: "bg-green-100 text-green-700",
-  cancelled: "bg-gray-100 text-gray-700",
-  failed: "bg-red-100 text-red-700",
-};
-
-export function OrderStatusBadge({ status }: { status: OrderStatus }) {
+export function OrderStatusBadge({
+  status,
+  className,
+  title,
+}: {
+  status: OrderStatus;
+  className?: string;
+  title?: boolean;
+}) {
+  const meta = STATUS_META[status];
   return (
-    <span
-      className={`px-2 py-1 rounded text-sm font-medium ${STATUS_BADGE_CLASSES[status] || "bg-gray-100 text-gray-700"}`}
+    <Badge
+      variant={STATUS_BADGE_VARIANT[status]}
+      title={title ? meta.description : undefined}
+      className={cn("gap-1.5 whitespace-nowrap", className)}
     >
-      {ORDER_STATUS_LABELS[status] || status}
-    </span>
+      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", meta.dot)} />
+      {ORDER_STATUS_LABELS[status]}
+    </Badge>
   );
 }

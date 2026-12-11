@@ -1,4 +1,4 @@
-import { Home, Users, Package, Store, Group } from "lucide-react";
+import { Home, Users, Package, Store, Group, ReceiptText, Contact } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { PermissionGuard } from "@/components/guards/PermissionGuard";
 import { AppHref } from "@/routes/constants";
@@ -40,6 +40,20 @@ export const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
       href: AppHref.productsRoute,
       permission: "products:read",
       ariaLabel: "Products",
+    },
+    {
+      icon: ReceiptText,
+      label: "Orders",
+      href: AppHref.ordersRoute,
+      permission: "orders:read",
+      ariaLabel: "Orders",
+    },
+    {
+      icon: Contact,
+      label: "Customers",
+      href: AppHref.customersRoute,
+      permission: "customers:read",
+      ariaLabel: "Customers",
     },
     {
       icon: Users,

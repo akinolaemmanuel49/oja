@@ -1,22 +1,70 @@
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import { Button,Card,CardContent,CardDescription,CardHeader,CardTitle,Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@oja/ui";
-import { ArrowLeft, ReceiptText } from "lucide-react";
-import { fetchStorefrontOrders } from "@/api/orders/fetchStorefrontOrders";
+import {
+  Avatar,
+  Button,
+  Card,
+  CardContent,
+  Input,
+  Skeleton,
+  toast,
+} from "@oja/ui";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  FilterX,
+  PackageCheck,
+  ReceiptText,
+  RefreshCw,
+  Search,
+  ShoppingBag,
+} from "lucide-react";
 import { fetchStorefront } from "@/api/storefronts/fetchStorefront";
-import type { OrderStatus } from "@/types/order";
+import { fetchStorefrontOrders } from "@/api/orders/fetchStorefrontOrders";
+import { updateOrderStatus } from "@/api/orders/updateOrderStatus";
+import type { OrderStatus, StorefrontOrder } from "@/types/order";
 import { ORDER_STATUSES, ORDER_STATUS_LABELS } from "@/types/order";
-import { AppLoader } from "@/components/loaders/AppLoader";
+import { OrderStatusBadge } from "@/components/orders/OrderStatusBadge";
+import { OrderStatusMenu } from "@/components/orders/OrderStatusMenu";
+import {
+  formatMoney,
+  formatOrderDate,
+  formatOrderTime,
+  isTerminal,
+} from "@/components/orders/orderStatus";
+import { usePermissions } from "@/hooks/usePermissions";
 import { FadeUp } from "@oja/motion-design";
 import { motion } from "motion/react";
-import { OrderStatusBadge } from "@/components/orders/OrderStatusBadge";
+
+const FILTERS: Array<OrderStatus | "all"> = [
+  "all",
+  "pending",
+  "paid",
+  "processing",
+  "completed",
+  "cancelled",
+  "failed",
+];
 
 export default function StorefrontOrders() {
   const { storeId } = useParams<{ storeId: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canUpdate = can("orders:update");
 
   const [statusFilter, setStatusFilter] = useState<OrderStatus | "all">("all");
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(searchInput.trim().toLowerCase()), 250);
+    return () => clearTimeout(t);
+  }, [searchInput]);
 
   const { data: storefront } = useQuery({
     queryKey: ["storefronts", storeId!],
@@ -24,143 +72,432 @@ export default function StorefrontOrders() {
     enabled: !!storeId,
   });
 
-  const {
-    data: orders = [],
-    isLoading,
-    error,
-  } = useQuery({
-    queryKey: ["storefront-orders", storeId!, statusFilter === "all" ? undefined : statusFilter],
+  const ordersQuery = useQuery({
+    queryKey: ["storefront-orders", storeId!],
     queryFn: fetchStorefrontOrders,
     enabled: !!storeId,
   });
 
-  const sortedOrders = useMemo(
-    () =>
-      [...orders].sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-      ),
-    [orders],
-  );
+  const counts = useMemo(() => {
+    const all = ordersQuery.data ?? [];
+    const byStatus = {} as Record<OrderStatus, number>;
+    for (const s of ORDER_STATUSES) byStatus[s] = 0;
+    for (const o of all) byStatus[o.status] += 1;
+    return { total: all.length, byStatus };
+  }, [ordersQuery.data]);
 
-  const handleViewOrder = (orderId: string) =>
-    navigate(`/storefronts/${storeId}/orders/${orderId}`);
+  const filtered = useMemo(() => {
+    let list = ordersQuery.data ?? [];
+    if (statusFilter !== "all") {
+      list = list.filter((o) => o.status === statusFilter);
+    }
+    if (search) {
+      list = list.filter((o) => {
+        const email = o.customer_email ?? "";
+        const name = o.customer_name ?? "";
+        return (
+          o.order_number.toLowerCase().includes(search) ||
+          email.toLowerCase().includes(search) ||
+          name.toLowerCase().includes(search)
+        );
+      });
+    }
+    return [...list].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );
+  }, [ordersQuery.data, statusFilter, search]);
+
+  const updateMutation = useMutation({
+    mutationFn: ({ orderId, status }: { orderId: string; status: OrderStatus }) =>
+      updateOrderStatus(orderId, { status }),
+    onSuccess: (_updated, vars) => {
+      clearPending(vars.orderId);
+      queryClient.invalidateQueries({ queryKey: ["storefront-orders", storeId!] });
+      queryClient.invalidateQueries({ queryKey: ["storefront-order"] });
+      toast.success("Order updated", {
+        description: "The customer will be notified by email.",
+      });
+    },
+    onError: (err, vars) => {
+      clearPending(vars.orderId);
+      toast.error("Could not update the order", {
+        description: err.message,
+      });
+    },
+  });
+
+  const clearPending = (id: string) =>
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+
+  const handleQuickStatus = (order: StorefrontOrder, status: OrderStatus) => {
+    if (status === order.status) return;
+    setPendingIds((prev) => new Set(prev).add(order.id));
+    updateMutation.mutate({ orderId: order.id, status });
+  };
+
+  const hasSearchOrFilter =
+    statusFilter !== "all" || searchInput.trim().length > 0;
+  const showEmptySearch = ordersQuery.data && ordersQuery.data.length > 0 && filtered.length === 0;
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8">
       <FadeUp>
-        <Button
-          variant="ghost"
+        <button
           onClick={() => navigate("/storefronts")}
-          className="mb-2"
+          className="mb-4 inline-flex items-center gap-1.5 text-sm text-gray-500 transition-colors hover:text-gray-900"
         >
-          <ArrowLeft className="h-4 w-4 mr-2" /> Back to Storefronts
-        </Button>
-        <div className="flex items-center justify-between">
+          <ArrowLeft className="h-4 w-4" />
+          Storefronts
+          <ChevronRight className="h-3.5 w-3.5 text-gray-300" />
+        </button>
+        <div className="flex items-start justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">Orders</h1>
-            <p className="text-gray-600 mt-1">
-              {storefront ? `Orders for "${storefront.name}"` : "Storefront orders"}
+            <p className="mt-1 text-gray-600">
+              {storefront ? storefront.name : "Storefront orders"}
             </p>
           </div>
-          <Select
-            value={statusFilter}
-            onValueChange={(v) => setStatusFilter(v as OrderStatus | "all")}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => ordersQuery.refetch()}
+            disabled={ordersQuery.isFetching}
+            className="hover:cursor-pointer"
+            title="Refresh orders"
           >
-            <SelectTrigger className="w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="bg-white">
-              <SelectItem value="all">All statuses</SelectItem>
-              {ORDER_STATUSES.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {ORDER_STATUS_LABELS[s]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            <RefreshCw
+              className={`h-4 w-4 ${ordersQuery.isFetching ? "animate-spin" : ""}`}
+            />
+            Refresh
+          </Button>
+        </div>
+      </FadeUp>
+
+      {/* Stats */}
+      <FadeUp delay={0.05}>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard
+            icon={<ShoppingBag className="h-4 w-4" />}
+            label="Total orders"
+            value={counts.total}
+            loading={ordersQuery.isLoading}
+          />
+          <StatCard
+            icon={<Clock className="h-4 w-4" />}
+            label="Awaiting payment"
+            value={counts.byStatus.pending}
+            loading={ordersQuery.isLoading}
+          />
+          <StatCard
+            icon={<PackageCheck className="h-4 w-4" />}
+            label="In progress"
+            value={counts.byStatus.paid + counts.byStatus.processing}
+            loading={ordersQuery.isLoading}
+          />
+          <StatCard
+            icon={<CheckCircle2 className="h-4 w-4" />}
+            label="Completed"
+            value={counts.byStatus.completed}
+            loading={ordersQuery.isLoading}
+          />
         </div>
       </FadeUp>
 
       <FadeUp delay={0.1}>
         <Card className="ring-1 ring-black/5 shadow-sm">
-          <CardHeader>
-            <CardTitle>Orders ({orders.length})</CardTitle>
-            <CardDescription>
-              Manage and update the status of customer orders.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {isLoading ? (
-              <div className="flex items-center justify-center h-32">
-                <AppLoader text="Loading orders" />
+          <div className="flex flex-col gap-4 border-b p-4 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <Input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search by order number, customer or email…"
+                className="h-10 pl-9"
+                aria-label="Search orders"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {FILTERS.map((f) => {
+                const active = statusFilter === f;
+                const label = f === "all" ? "All" : ORDER_STATUS_LABELS[f];
+                const count = f === "all" ? counts.total : counts.byStatus[f as OrderStatus];
+                return (
+                  <button
+                    key={f}
+                    onClick={() => setStatusFilter(f)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors hover:cursor-pointer ${
+                      active
+                        ? "border-gray-900 bg-gray-900 text-white"
+                        : "border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-gray-900"
+                    }`}
+                  >
+                    {label}
+                    <span
+                      className={`rounded-full px-1.5 text-xs font-semibold ${
+                        active ? "bg-white/20 text-white" : "bg-gray-100 text-gray-500"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+              {hasSearchOrFilter && (
+                <button
+                  onClick={() => {
+                    setStatusFilter("all");
+                    setSearchInput("");
+                    setSearch("");
+                  }}
+                  className="ml-1 inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-sm font-medium text-gray-500 hover:text-gray-900 hover:cursor-pointer"
+                >
+                  <FilterX className="h-3.5 w-3.5" />
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          <CardContent className="p-0">
+            {ordersQuery.isLoading ? (
+              <OrdersSkeleton />
+            ) : ordersQuery.isError ? (
+              <div className="flex flex-col items-center justify-center py-16 text-center">
+                <ReceiptText className="mb-4 h-10 w-10 text-red-400" />
+                <p className="font-medium text-gray-800">Could not load orders</p>
+                <p className="mt-1 text-sm text-gray-500">
+                  {(ordersQuery.error as Error).message}
+                </p>
+                <Button
+                  className="mt-4"
+                  onClick={() => ordersQuery.refetch()}
+                  variant="outline"
+                >
+                  <RefreshCw className="h-4 w-4" /> Try again
+                </Button>
               </div>
-            ) : error ? (
-              <p className="text-red-500">
-                Error loading orders: {(error as Error).message}
-              </p>
-            ) : sortedOrders.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b">
-                      <th className="text-left py-3 px-4 font-medium text-gray-600">Order</th>
-                      <th className="text-left py-3 px-4 font-medium text-gray-600">Customer</th>
-                      <th className="text-left py-3 px-4 font-medium text-gray-600">Total</th>
-                      <th className="text-left py-3 px-4 font-medium text-gray-600">Status</th>
-                      <th className="text-left py-3 px-4 font-medium text-gray-600">Date</th>
-                      <th className="text-right py-3 px-4 font-medium text-gray-600">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sortedOrders.map((order, i) => (
-                      <motion.tr
-                        key={order.id}
-                        className="border-b hover:bg-gray-50/80"
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: i * 0.03, type: "spring", damping: 25, stiffness: 300 }}
-                      >
-                        <td className="py-3 px-4 font-medium">{order.order_number}</td>
-                        <td className="py-3 px-4 text-gray-600">
-                          {order.customer_name || order.customer_email || "—"}
-                        </td>
-                        <td className="py-3 px-4 text-gray-600">
-                          {order.currency} {order.total.toLocaleString()}
-                        </td>
-                        <td className="py-3 px-4">
-                          <OrderStatusBadge status={order.status} />
-                        </td>
-                        <td className="py-3 px-4 text-gray-600">
-                          {new Date(order.created_at).toLocaleDateString()}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex items-center justify-end">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleViewOrder(order.id)}
-                              title="View order"
-                              className="hover:cursor-pointer"
-                            >
-                              <ReceiptText className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </td>
-                      </motion.tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+            ) : showEmptySearch ? (
+              <EmptyFiltered
+                onClear={() => {
+                  setStatusFilter("all");
+                  setSearchInput("");
+                  setSearch("");
+                }}
+              />
+            ) : filtered.length === 0 ? (
+              <EmptyOrders />
             ) : (
-              <div className="text-center py-12">
-                <ReceiptText className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-                <p className="text-gray-500">No orders found</p>
-              </div>
+              <>
+                {/* Desktop table */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b">
+                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Order</th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Customer</th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Items</th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Total</th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Placed</th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Status</th>
+                        <th className="w-12 px-4 py-3" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filtered.map((order, i) => (
+                        <motion.tr
+                          key={order.id}
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ delay: i * 0.02, type: "spring", damping: 30, stiffness: 400 }}
+                          onClick={() => navigate(`/storefronts/${storeId}/orders/${order.id}`)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              navigate(`/storefronts/${storeId}/orders/${order.id}`);
+                            }
+                          }}
+                          tabIndex={0}
+                          className="cursor-pointer border-b transition-colors last:border-0 hover:bg-gray-50 focus-visible:bg-gray-50 focus-visible:outline-none"
+                        >
+                          <td className="px-4 py-4">
+                            <span className="font-mono text-sm font-semibold">{order.order_number}</span>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="flex items-center gap-3">
+                              <Avatar
+                                size="sm"
+                                fallback={order.customer_name || order.customer_email || "?"}
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium text-gray-800">
+                                  {order.customer_name || "Guest"}
+                                </p>
+                                <p className="truncate text-xs text-gray-500">
+                                  {order.customer_email || "No email on file"}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-4 text-sm text-gray-600">
+                            {order.items.length} {order.items.length === 1 ? "item" : "items"}
+                          </td>
+                          <td className="px-4 py-4 text-sm font-medium">
+                            {formatMoney(order.total, order.currency)}
+                          </td>
+                          <td className="px-4 py-4 text-sm text-gray-600">
+                            <span className="block">{formatOrderDate(order.created_at)}</span>
+                            <span className="block text-xs text-gray-400">
+                              {formatOrderTime(order.created_at)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="flex items-center gap-1.5">
+                              <OrderStatusBadge status={order.status} />
+                              {canUpdate && (
+                                <OrderStatusMenu
+                                  status={order.status}
+                                  frozen={isTerminal(order.status)}
+                                  changing={pendingIds.has(order.id)}
+                                  onSelect={(s) => handleQuickStatus(order, s)}
+                                />
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-4 text-right">
+                            <ChevronRight className="ml-auto h-4 w-4 text-gray-300" />
+                          </td>
+                        </motion.tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile cards */}
+                <div className="divide-y md:hidden">
+                  {filtered.map((order) => (
+                    <div
+                      key={order.id}
+                      onClick={() => navigate(`/storefronts/${storeId}/orders/${order.id}`)}
+                      className="cursor-pointer p-4 transition-colors hover:bg-gray-50"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-mono text-sm font-semibold">{order.order_number}</span>
+                        <OrderStatusBadge status={order.status} />
+                      </div>
+                      <div className="mt-2 flex items-center gap-2">
+                        <Avatar size="xs" fallback={order.customer_name || order.customer_email || "?"} />
+                        <p className="truncate text-sm text-gray-700">
+                          {order.customer_name || "Guest"}
+                        </p>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between text-sm">
+                        <span className="text-gray-500">
+                          {order.items.length} {order.items.length === 1 ? "item" : "items"} ·{" "}
+                          {formatOrderDate(order.created_at)}
+                        </span>
+                        <span className="font-semibold">{formatMoney(order.total, order.currency)}</span>
+                      </div>
+                      <div className="mt-3 flex items-center justify-end">
+                        {canUpdate ? (
+                          <OrderStatusMenu
+                            status={order.status}
+                            frozen={isTerminal(order.status)}
+                            changing={pendingIds.has(order.id)}
+                            onSelect={(s) => handleQuickStatus(order, s)}
+                          />
+                        ) : (
+                          <span className="text-xs font-medium text-gray-400">View details</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </CardContent>
         </Card>
       </FadeUp>
+    </div>
+  );
+}
+
+function StatCard({
+  icon,
+  label,
+  value,
+  loading,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: number;
+  loading?: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow-sm ring-1 ring-black/5">
+      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gray-50 text-gray-600">
+        {icon}
+      </span>
+      <div className="min-w-0">
+        <p className="truncate text-xs font-medium uppercase tracking-wide text-gray-400">{label}</p>
+        {loading ? (
+          <Skeleton className="mt-1 h-6 w-10" />
+        ) : (
+          <p className="text-2xl font-bold leading-none text-gray-900">{value}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OrdersSkeleton() {
+  return (
+    <div className="space-y-1 p-2">
+      {Array.from({ length: 6 }).map((_, i) => (
+        <div key={i} className="flex items-center gap-4 rounded-lg px-3 py-4">
+          <Skeleton className="h-5 w-24" />
+          <div className="flex flex-1 items-center gap-3">
+            <Skeleton className="h-9 w-9 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-3.5 w-32" />
+              <Skeleton className="h-3 w-20" />
+            </div>
+          </div>
+          <Skeleton className="h-4 w-20" />
+          <Skeleton className="h-6 w-28 rounded-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EmptyFiltered({ onClear }: { onClear: () => void }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-16 text-center">
+      <Search className="mb-4 h-10 w-10 text-gray-300" />
+      <p className="font-medium text-gray-800">No matching orders</p>
+      <p className="mt-1 text-sm text-gray-500">
+        Try a different search term or status filter.
+      </p>
+      <Button variant="outline" className="mt-4" onClick={onClear}>
+        <FilterX className="h-4 w-4" /> Clear filters
+      </Button>
+    </div>
+  );
+}
+
+function EmptyOrders() {
+  return (
+    <div className="flex flex-col items-center justify-center py-16 text-center">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gray-50">
+        <ReceiptText className="h-7 w-7 text-gray-300" />
+      </div>
+      <p className="font-medium text-gray-800">No orders yet</p>
+      <p className="mt-1 max-w-xs text-sm text-gray-500">
+        Orders placed on the storefront will appear here for fulfilment.
+      </p>
     </div>
   );
 }

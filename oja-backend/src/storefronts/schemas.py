@@ -58,6 +58,7 @@ class StorefrontOut(BaseModel):
     meta_description: Optional[str] = None
     og_image: Optional[str] = None
     favicon: Optional[str] = None
+    paystack_subaccount_code: Optional[str] = None
     deleted_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime

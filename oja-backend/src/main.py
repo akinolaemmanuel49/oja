@@ -17,6 +17,7 @@ from src.database.engine import engine
 from src.groups.router import group_router
 from src.middleware.wildcard_cors_middleware import WildcardCORSMiddleware
 from src.orders.router import order_router
+from src.payments.router import payment_router
 from src.permissions.router import permissions_router
 from src.products.router import products_router
 from src.storefront_products.router import (
@@ -141,6 +142,8 @@ app.include_router(customer_router, dependencies=[Depends(get_db)])
 app.include_router(cart_router, dependencies=[Depends(get_db)])
 # Order / checkout routes
 app.include_router(order_router, dependencies=[Depends(get_db)])
+# Storefront payment routes
+app.include_router(payment_router, dependencies=[Depends(get_db)])
 
 
 @app.get("/health")

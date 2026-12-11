@@ -28,7 +28,9 @@ from src.storefronts.service import storefront_exists_service
 logger = logging.getLogger("oja.orders")
 
 GET_STOREFRONT_TENANT_QUERY = text("""
-    SELECT id, name, slug, tenant_id FROM storefronts
+    SELECT id, name, slug, tenant_id,
+           paystack_subaccount_code,
+    FROM storefronts
     WHERE id = :storefront_id AND status = 'active' AND deleted_at IS NULL
     LIMIT 1
 """)
@@ -151,26 +153,18 @@ LIST_PLATFORM_ORDERS_QUERY = text("""
     ORDER BY o.created_at DESC
 """)
 
-LIST_STOREFRONT_ORDERS_QUERY = text("""
+LIST_TENANT_ORDERS_QUERY = text("""
     SELECT o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
            o.currency, o.created_at, o.updated_at, o.customer_email,
            o.customer_name, o.payment_reference, o.payment_gateway, o.note,
-           o.storefront_id, sf.name AS storefront_name, sf.slug AS storefront_slug
+           o.payment_domain, o.storefront_id, sf.name AS storefront_name,
+           sf.slug AS storefront_slug
     FROM orders o
     INNER JOIN storefronts sf ON sf.id = o.storefront_id
-    WHERE sf.tenant_id = :tenant_id AND o.storefront_id = :storefront_id
-    ORDER BY o.created_at DESC
-""")
-
-LIST_STOREFRONT_ORDERS_BY_STATUS_QUERY = text("""
-    SELECT o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
-           o.currency, o.created_at, o.updated_at, o.customer_email,
-           o.customer_name, o.payment_reference, o.payment_gateway, o.note,
-           o.storefront_id, sf.name AS storefront_name, sf.slug AS storefront_slug
-    FROM orders o
-    INNER JOIN storefronts sf ON sf.id = o.storefront_id
-    WHERE sf.tenant_id = :tenant_id AND o.storefront_id = :storefront_id
-      AND o.status = :status
+    WHERE sf.tenant_id = :tenant_id
+      AND (CAST(:storefront_id AS uuid) IS NULL OR o.storefront_id = :storefront_id)
+      AND (:status = '' OR o.status = :status)
+      AND (:payment_domain = '' OR o.payment_domain = :payment_domain)
     ORDER BY o.created_at DESC
 """)
 
@@ -178,7 +172,8 @@ GET_STOREFRONT_ORDER_DETAIL_QUERY = text("""
     SELECT o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
            o.currency, o.created_at, o.updated_at, o.customer_email,
            o.customer_name, o.payment_reference, o.payment_gateway, o.note,
-           o.storefront_id, sf.name AS storefront_name, sf.slug AS storefront_slug
+           o.payment_domain, o.storefront_id, sf.name AS storefront_name,
+           sf.slug AS storefront_slug
     FROM orders o
     INNER JOIN storefronts sf ON sf.id = o.storefront_id
     WHERE sf.tenant_id = :tenant_id AND o.id = :order_id
@@ -193,7 +188,8 @@ UPDATE_ORDER_STATUS_QUERY = text("""
     RETURNING o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
               o.currency, o.created_at, o.updated_at, o.customer_email,
               o.customer_name, o.payment_reference, o.payment_gateway, o.note,
-              o.storefront_id, sf.name AS storefront_name, sf.slug AS storefront_slug
+              o.payment_domain, o.storefront_id, sf.name AS storefront_name,
+              sf.slug AS storefront_slug
 """)
 
 GET_ORDER_ITEMS_QUERY = text("""
@@ -223,7 +219,11 @@ def _paystack_configured() -> bool:
 
 
 async def _initialize_paystack(
-    email: str, amount_kobo: int, reference: str, callback_url: str
+    email: str,
+    amount_kobo: int,
+    reference: str,
+    callback_url: str,
+    subaccount_code: Optional[str] = None,
 ) -> Dict[str, str]:
     if not _paystack_configured():
         return {
@@ -232,19 +232,23 @@ async def _initialize_paystack(
             "dev_mock": "true",
         }
 
+    body: Dict[str, Any] = {
+        "email": email,
+        "amount": amount_kobo,
+        "reference": reference,
+        "callback_url": callback_url,
+        "currency": "NGN",
+    }
+    if subaccount_code:
+        body["subaccount"] = subaccount_code
+
     response = httpx.post(
         f"{settings.PAYSTACK_API_URL}/transaction/initialize",
         headers={
             "Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}",
             "Content-Type": "application/json",
         },
-        json={
-            "email": email,
-            "amount": amount_kobo,
-            "reference": reference,
-            "callback_url": callback_url,
-            "currency": "NGN",
-        },
+        json=body,
         timeout=20.0,
     )
     response.raise_for_status()
@@ -366,7 +370,13 @@ async def checkout_service(
 
     # Get the payment reference BEFORE creating the order (idempotency key).
     try:
-        payment = await _initialize_paystack(email, _kobo(total), order_number, callback_url)
+        payment = await _initialize_paystack(
+            email,
+            _kobo(total),
+            order_number,
+            callback_url,
+            subaccount_code=storefront["paystack_subaccount_code"] or None,
+        )
     except httpx.HTTPError as exc:
         await db.rollback()
         raise RuntimeError(f"Payment could not be initialized: {exc}") from exc
@@ -589,20 +599,20 @@ async def list_platform_orders_service(
 async def list_storefront_orders_service(
     db: AsyncSession,
     tenant_id: str,
-    storefront_id: str,
+    storefront_id: Optional[str] = None,
     status: Optional[str] = None,
+    payment_domain: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Order list for storefront staff (orders within one tenant storefront)."""
-    if status:
-        result = await db.execute(
-            LIST_STOREFRONT_ORDERS_BY_STATUS_QUERY,
-            {"tenant_id": tenant_id, "storefront_id": storefront_id, "status": status},
-        )
-    else:
-        result = await db.execute(
-            LIST_STOREFRONT_ORDERS_QUERY,
-            {"tenant_id": tenant_id, "storefront_id": storefront_id},
-        )
+    """Order list for storefront staff; scoped to a tenant (optionally one storefront)."""
+    result = await db.execute(
+        LIST_TENANT_ORDERS_QUERY,
+        {
+            "tenant_id": tenant_id,
+            "storefront_id": storefront_id,
+            "status": status or "",
+            "payment_domain": payment_domain or "",
+        },
+    )
     return [dict(row) for row in result.mappings()]
 
 

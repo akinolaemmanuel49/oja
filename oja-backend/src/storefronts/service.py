@@ -35,6 +35,7 @@ INSERT_STOREFRONT_QUERY = text("""
 GET_STOREFRONT_QUERY = text("""
     SELECT id, tenant_id, name, slug, slug_updated_at, domain, status, design_config,
            meta_title, meta_description, og_image, favicon,
+           paystack_subaccount_code,
            deleted_at, created_at, updated_at
     FROM storefronts
     WHERE id = :id AND tenant_id = :tenant_id
@@ -51,6 +52,7 @@ GET_STOREFRONT_BY_SLUG_QUERY = text("""
 LIST_STOREFRONTS_QUERY = text("""
 SELECT id, tenant_id, name, slug, slug_updated_at, domain, status, design_config,
        meta_title, meta_description, og_image, favicon,
+       paystack_subaccount_code,
        deleted_at, created_at, updated_at
 FROM storefronts
 WHERE tenant_id = :tenant_id
