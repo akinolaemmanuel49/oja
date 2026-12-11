@@ -12,6 +12,7 @@ import type { FormData } from "../types";
 import { transformProductToFormData } from "../helpers/transformProductToFormData";
 import { ExistingVariantCard } from "./ExistingVariantCard";
 import { NewVariantCard } from "./NewVariantCard";
+import { VariantMatrixBuilder } from "./VariantMatrixBuilder";
 
 interface ProductFormPropsCreate {
   mode: "create";
@@ -221,9 +222,7 @@ export function ProductForm(props: ProductFormProps) {
                     <Select
                       value={field.value}
                       onValueChange={(newValue) => {
-                        if (newValue !== (initialData?.type ?? "simple")) {
-                          field.onChange(newValue);
-                        }
+                        field.onChange(newValue);
                       }}
                       disabled={isSubmitting}
                     >
@@ -360,6 +359,49 @@ export function ProductForm(props: ProductFormProps) {
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              <VariantMatrixBuilder
+                isEdit={isEdit}
+                productName={watch("name") ?? ""}
+                existingVariants={isEdit ? (watch("variants_to_update") ?? []) : []}
+                newVariants={watch(newArrayName) ?? []}
+                onAppendVariants={(variantsToAdd) => {
+                  variantsToAdd.forEach((v) => addAppend(v));
+                }}
+                onBulkApply={(updates) => {
+                  if (isEdit) {
+                    const currentExisting = watch("variants_to_update") ?? [];
+                    setValue(
+                      "variants_to_update",
+                      currentExisting.map((v) => ({
+                        ...v,
+                        ...(updates.price !== undefined ? { price: updates.price } : {}),
+                        ...(updates.stock_quantity !== undefined
+                          ? { stock_quantity: updates.stock_quantity }
+                          : {}),
+                        ...(updates.re_order_level !== undefined
+                          ? { re_order_level: updates.re_order_level }
+                          : {}),
+                      })),
+                    );
+                  }
+                  const currentNew = watch(newArrayName) ?? [];
+                  setValue(
+                    newArrayName,
+                    currentNew.map((v) => ({
+                      ...v,
+                      ...(updates.price !== undefined ? { price: updates.price } : {}),
+                      ...(updates.stock_quantity !== undefined
+                        ? { stock_quantity: updates.stock_quantity }
+                        : {}),
+                      ...(updates.re_order_level !== undefined
+                        ? { re_order_level: updates.re_order_level }
+                        : {}),
+                    })),
+                  );
+                }}
+                disabled={isSubmitting}
+              />
+
               {/* Existing variants (edit only) */}
               {isEdit &&
                 updateVariantFields.map((field, index) => (

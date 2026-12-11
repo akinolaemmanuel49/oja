@@ -22,6 +22,22 @@ export const COMPONENT_REGISTRY: Record<ComponentType, ComponentDefinition> = {
   // SHARED (all pages)
   // ──────────────────────────────
 
+  announcement_bar: {
+    type: "announcement_bar",
+    label: "Announcement Bar",
+    icon: "Megaphone",
+    description: "Top promotional strip with optional link and dismiss button",
+    allowedPages: ["home", "products", "product_detail"],
+    defaultData: {
+      text: "Free nationwide shipping on orders over ₦50,000",
+      linkText: "Shop now",
+      linkUrl: "/products",
+      backgroundColor: "#111827",
+      textColor: "#ffffff",
+      dismissible: true,
+    },
+  },
+
   hero: {
     type: "hero",
     label: "Hero Section",
@@ -96,6 +112,53 @@ export const COMPONENT_REGISTRY: Record<ComponentType, ComponentDefinition> = {
     description: "Vertical spacing between sections",
     allowedPages: ["home", "products", "product_detail"],
     defaultData: { height: "medium" },
+  },
+
+  testimonials: {
+    type: "testimonials",
+    label: "Testimonials",
+    icon: "Quote",
+    description: "Customer review cards with star ratings",
+    allowedPages: ["home", "product_detail"],
+    defaultData: {
+      title: "Loved by Customers",
+      columns: 3,
+      items: [
+        {
+          quote: "Fast delivery and packaging felt truly premium.",
+          author: "Adaeze O.",
+          role: "Verified Buyer",
+          rating: 5,
+        },
+        {
+          quote: "Quality matched the photos. Will definitely order again.",
+          author: "Tunde B.",
+          role: "Repeat Customer",
+          rating: 5,
+        },
+        {
+          quote: "Seamless checkout and helpful order updates.",
+          author: "Kemi A.",
+          role: "Verified Buyer",
+          rating: 5,
+        },
+      ],
+    },
+  },
+
+  newsletter: {
+    type: "newsletter",
+    label: "Newsletter Signup",
+    icon: "Mail",
+    description: "Email capture section for store updates and launches",
+    allowedPages: ["home", "products"],
+    defaultData: {
+      title: "Join Our List",
+      subtitle: "Get early access to new drops and exclusive offers.",
+      placeholder: "Enter your email address",
+      buttonText: "Subscribe",
+      backgroundColor: "#f8fafc",
+    },
   },
 
   // ──────────────────────────────

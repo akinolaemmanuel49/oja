@@ -2,8 +2,9 @@
 @import "@oja/ui/styles.css";
 @import "tailwindcss";
 
-/* Scan @oja/ui component sources so Tailwind generates their utility classes */
+/* Scan @oja/ui and @oja/storefront-renderer sources so Tailwind generates their utility classes */
 @source "../../packages/ui/src";
+@source "../../packages/storefront-renderer/src";
 
 /* ============================================================
    Ọjà Storefront — Design Tokens

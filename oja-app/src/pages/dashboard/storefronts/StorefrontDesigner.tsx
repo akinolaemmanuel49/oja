@@ -22,12 +22,15 @@ import {
   Eye,
   Settings,
   Smartphone,
+  Tablet,
   Monitor,
   Home,
   ShoppingBag,
   Package,
   Upload,
   Save,
+  Undo2,
+  Redo2,
 } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
 
@@ -84,6 +87,13 @@ const PAGE_TABS: Array<{
 
 type PagesState = Record<PageType, PageComponent[]>;
 
+type DesignSnapshot = {
+  pages: PagesState;
+  theme: ThemeConfig;
+};
+
+const MAX_HISTORY = 50;
+
 /**
  * Main Storefront Designer Page
  *
@@ -118,9 +128,58 @@ export default function StorefrontDesigner() {
     product_detail: null,
   });
 
-  const [viewMode, setViewMode] = useState<"desktop" | "mobile">("desktop");
+  const [viewMode, setViewMode] = useState<"desktop" | "tablet" | "mobile">(
+    "desktop",
+  );
   const [showPreview, setShowPreview] = useState(false);
   const [showThemeEditor, setShowThemeEditor] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+
+  // Bounded Undo/Redo history stack
+  const [history, setHistory] = useState<DesignSnapshot[]>([]);
+  const [historyIndex, setHistoryIndex] = useState<number>(-1);
+
+  const pushSnapshot = useCallback(
+    (nextPages: PagesState, nextTheme: ThemeConfig) => {
+      const snap: DesignSnapshot = {
+        pages: structuredClone(nextPages),
+        theme: structuredClone(nextTheme),
+      };
+      setHistory((prev) => {
+        const sliced = prev.slice(0, historyIndex + 1);
+        const updated = [...sliced, snap].slice(-MAX_HISTORY);
+        setHistoryIndex(updated.length - 1);
+        return updated;
+      });
+      setIsDirty(true);
+    },
+    [historyIndex],
+  );
+
+  const canUndo = historyIndex > 0;
+  const canRedo = historyIndex >= 0 && historyIndex < history.length - 1;
+
+  const handleUndo = useCallback(() => {
+    if (!canUndo) return;
+    const prevIdx = historyIndex - 1;
+    const snap = history[prevIdx];
+    if (!snap) return;
+    setPages(structuredClone(snap.pages));
+    setTheme(structuredClone(snap.theme));
+    setHistoryIndex(prevIdx);
+    setIsDirty(true);
+  }, [canUndo, history, historyIndex]);
+
+  const handleRedo = useCallback(() => {
+    if (!canRedo) return;
+    const nextIdx = historyIndex + 1;
+    const snap = history[nextIdx];
+    if (!snap) return;
+    setPages(structuredClone(snap.pages));
+    setTheme(structuredClone(snap.theme));
+    setHistoryIndex(nextIdx);
+    setIsDirty(true);
+  }, [canRedo, history, historyIndex]);
 
   // Component currently being dragged (for the drag overlay)
   const [dragOverComponent, setDragOverComponent] =
@@ -136,21 +195,42 @@ export default function StorefrontDesigner() {
   // Load existing design into state when it arrives
   useEffect(() => {
     if (existingDesign) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setTheme(existingDesign.theme);
-      setPages({
+      const loadedPages: PagesState = {
         home: existingDesign.pages.home.components,
         products: existingDesign.pages.products.components,
         product_detail: existingDesign.pages.product_detail.components,
-      });
+      };
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTheme(existingDesign.theme);
+      setPages(loadedPages);
+      setHistory([
+        {
+          pages: structuredClone(loadedPages),
+          theme: structuredClone(existingDesign.theme),
+        },
+      ]);
+      setHistoryIndex(0);
+      setIsDirty(false);
     }
   }, [existingDesign]);
+
+  // Initialize history if starting fresh without an existing design
+  useEffect(() => {
+    if (!existingDesign && history.length === 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setHistory([
+        { pages: structuredClone(pages), theme: structuredClone(theme) },
+      ]);
+      setHistoryIndex(0);
+    }
+  }, [existingDesign, history.length, pages, theme]);
 
   // Save design mutation
   const saveMutation = useMutation({
     mutationFn: (design: StorefrontDesign) =>
       saveStorefrontDesign(storeId!, design),
     onSuccess: () => {
+      setIsDirty(false);
       toast.success("Design saved successfully!");
     },
     onError: (err: unknown) => {
@@ -191,12 +271,24 @@ export default function StorefrontDesigner() {
 
   const setActiveComponents = useCallback(
     (updater: (prev: PageComponent[]) => PageComponent[]) => {
-      setPages((prev) => ({
-        ...prev,
-        [activePage]: updater(prev[activePage]),
-      }));
+      setPages((prev) => {
+        const next: PagesState = {
+          ...prev,
+          [activePage]: updater(prev[activePage]),
+        };
+        pushSnapshot(next, theme);
+        return next;
+      });
     },
-    [activePage],
+    [activePage, pushSnapshot, theme],
+  );
+
+  const handleThemeUpdate = useCallback(
+    (nextTheme: ThemeConfig) => {
+      setTheme(nextTheme);
+      pushSnapshot(pages, nextTheme);
+    },
+    [pages, pushSnapshot],
   );
 
   const setSelectedId = useCallback(
@@ -386,6 +478,30 @@ export default function StorefrontDesigner() {
     saveMutation.mutate(design);
   }, [storeId, theme, pages, saveMutation]);
 
+  // Keyboard shortcuts: Ctrl/Cmd+Z (undo), Ctrl/Cmd+Shift+Z (redo), Ctrl/Cmd+S (save)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === "s") {
+        e.preventDefault();
+        handleSave();
+      } else if (key === "z" && !e.shiftKey) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        e.preventDefault();
+        handleUndo();
+      } else if ((key === "z" && e.shiftKey) || key === "y") {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleSave, handleUndo, handleRedo]);
+
   const handleLoadSpec = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0];
@@ -434,9 +550,16 @@ export default function StorefrontDesigner() {
           </Button>
           <div className="h-5 w-px bg-gray-200" />
           <div>
-            <h1 className="text-lg font-bold leading-tight">
-              Storefront Designer
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-bold leading-tight">
+                Storefront Designer
+              </h1>
+              {isDirty && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                  Unsaved
+                </span>
+              )}
+            </div>
             <p className="text-xs text-gray-500">
               Theme is shared across all pages
             </p>
@@ -444,20 +567,55 @@ export default function StorefrontDesigner() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap justify-end">
-          {/* Desktop / Mobile toggle */}
+          {/* Undo / Redo */}
+          <div className="flex items-center gap-0.5 bg-gray-100 rounded-md p-0.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!canUndo}
+              onClick={handleUndo}
+              title="Undo (Ctrl+Z)"
+              className="h-7 w-7 p-0"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!canRedo}
+              onClick={handleRedo}
+              title="Redo (Ctrl+Shift+Z)"
+              className="h-7 w-7 p-0"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+
+          {/* Desktop / Tablet / Mobile toggle */}
           <div className="flex items-center gap-0.5 bg-gray-100 rounded-md p-0.5">
             <Button
               variant={viewMode === "desktop" ? "default" : "ghost"}
               size="sm"
               onClick={() => setViewMode("desktop")}
+              title="Desktop viewport"
               className="h-7 w-7 p-0"
             >
               <Monitor className="h-3.5 w-3.5" />
             </Button>
             <Button
+              variant={viewMode === "tablet" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => setViewMode("tablet")}
+              title="Tablet viewport (768px)"
+              className="h-7 w-7 p-0"
+            >
+              <Tablet className="h-3.5 w-3.5" />
+            </Button>
+            <Button
               variant={viewMode === "mobile" ? "default" : "ghost"}
               size="sm"
               onClick={() => setViewMode("mobile")}
+              title="Mobile viewport (390px)"
               className="h-7 w-7 p-0"
             >
               <Smartphone className="h-3.5 w-3.5" />
@@ -621,7 +779,7 @@ export default function StorefrontDesigner() {
           ) : showThemeEditor ? (
             <ThemeEditor
               theme={theme}
-              onUpdate={setTheme}
+              onUpdate={handleThemeUpdate}
               onClose={() => setShowThemeEditor(false)}
             />
           ) : (

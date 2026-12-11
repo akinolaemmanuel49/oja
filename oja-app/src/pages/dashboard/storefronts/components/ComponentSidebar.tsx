@@ -13,6 +13,9 @@ import {
   ShoppingBag,
   BookOpen,
   LayoutGrid,
+  Megaphone,
+  Quote,
+  Mail,
 } from "lucide-react";
 
 import { getComponentsForPage } from "@/lib/storefrontComponentsRegistry";
@@ -38,6 +41,9 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   ShoppingBag,
   BookOpen,
   LayoutGrid,
+  Megaphone,
+  Quote,
+  Mail,
 };
 
 /**

@@ -10,6 +10,8 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Star,
+  Mail,
 } from "lucide-react";
 
 interface ComponentPreviewProps {
@@ -23,6 +25,8 @@ interface ComponentPreviewProps {
  */
 export function ComponentPreview({ component, theme }: ComponentPreviewProps) {
   switch (component.type) {
+    case "announcement_bar":
+      return <AnnouncementBarPreview component={component} />;
     case "hero":
       return <HeroPreview component={component} theme={theme} />;
     case "banner":
@@ -35,6 +39,10 @@ export function ComponentPreview({ component, theme }: ComponentPreviewProps) {
       return <ProductCarouselPreview component={component} theme={theme} />;
     case "image_gallery":
       return <ImageGalleryPreview component={component} />;
+    case "testimonials":
+      return <TestimonialsPreview component={component} theme={theme} />;
+    case "newsletter":
+      return <NewsletterPreview component={component} theme={theme} />;
     case "spacer":
       return <SpacerPreview component={component} />;
     // Products page
@@ -604,6 +612,101 @@ function RelatedProductsPreview({
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function AnnouncementBarPreview({
+  component,
+}: {
+  component: Extract<PageComponent, { type: "announcement_bar" }>;
+}) {
+  const { data } = component;
+  return (
+    <div
+      className="rounded px-4 py-2 text-center text-xs font-medium"
+      style={{
+        backgroundColor: data.backgroundColor || "#111827",
+        color: data.textColor || "#ffffff",
+      }}
+    >
+      {data.text}
+      {data.linkText ? (
+        <span className="ml-2 underline">{data.linkText}</span>
+      ) : null}
+    </div>
+  );
+}
+
+function TestimonialsPreview({
+  component,
+  theme,
+}: {
+  component: Extract<PageComponent, { type: "testimonials" }>;
+  theme: ThemeConfig;
+}) {
+  const { data } = component;
+  return (
+    <div>
+      {data.title && (
+        <h3
+          className="text-base font-bold mb-3 text-center"
+          style={{ color: theme.colors.text }}
+        >
+          {data.title}
+        </h3>
+      )}
+      <div
+        className="grid gap-3"
+        style={{ gridTemplateColumns: `repeat(${data.columns}, 1fr)` }}
+      >
+        {data.items.slice(0, 3).map((item, idx) => (
+          <div key={idx} className="rounded border bg-white p-3 text-xs">
+            <div className="flex gap-0.5 mb-1.5">
+              {Array.from({ length: item.rating ?? 5 }).map((_, s) => (
+                <Star key={s} className="h-3 w-3 fill-amber-400 text-amber-400" />
+              ))}
+            </div>
+            <p className="text-gray-700 line-clamp-2">&ldquo;{item.quote}&rdquo;</p>
+            <p className="mt-2 font-semibold text-gray-900">{item.author}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function NewsletterPreview({
+  component,
+  theme,
+}: {
+  component: Extract<PageComponent, { type: "newsletter" }>;
+  theme: ThemeConfig;
+}) {
+  const { data } = component;
+  return (
+    <div
+      className="rounded p-5 text-center border"
+      style={{ backgroundColor: data.backgroundColor || theme.colors.accent }}
+    >
+      <Mail className="h-5 w-5 mx-auto mb-1.5 text-gray-600" />
+      <h3 className="text-sm font-bold" style={{ color: theme.colors.text }}>
+        {data.title}
+      </h3>
+      {data.subtitle && (
+        <p className="text-xs text-gray-500 mt-0.5">{data.subtitle}</p>
+      )}
+      <div className="mt-3 flex gap-2 max-w-xs mx-auto">
+        <div className="flex-1 h-7 rounded border bg-white px-2 text-left text-[11px] leading-7 text-gray-400 truncate">
+          {data.placeholder}
+        </div>
+        <span
+          className="h-7 px-3 rounded text-[11px] font-medium text-white leading-7"
+          style={{ backgroundColor: theme.colors.primary }}
+        >
+          {data.buttonText}
+        </span>
       </div>
     </div>
   );

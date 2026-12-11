@@ -41,6 +41,9 @@ export function ComponentEditor({
       </div>
 
       <div className="flex-1 overflow-auto p-4 space-y-6">
+        {component.type === "announcement_bar" && (
+          <AnnouncementBarEditor data={component.data} onUpdate={updateData} />
+        )}
         {component.type === "hero" && (
           <HeroEditor data={component.data} onUpdate={updateData} />
         )}
@@ -58,6 +61,12 @@ export function ComponentEditor({
         )}
         {component.type === "image_gallery" && (
           <ImageGalleryEditor data={component.data} onUpdate={updateData} />
+        )}
+        {component.type === "testimonials" && (
+          <TestimonialsEditor data={component.data} onUpdate={updateData} />
+        )}
+        {component.type === "newsletter" && (
+          <NewsletterEditor data={component.data} onUpdate={updateData} />
         )}
         {component.type === "spacer" && (
           <SpacerEditor data={component.data} onUpdate={updateData} />
@@ -1495,5 +1504,235 @@ function SortOrderSelect({
         <SelectItem value="name_z_a">Name: Z → A</SelectItem>
       </SelectContent>
     </Select>
+  );
+}
+
+function AnnouncementBarEditor({
+  data,
+  onUpdate,
+}: {
+  data: Extract<PageComponent, { type: "announcement_bar" }>["data"];
+  onUpdate: (
+    u: Partial<Extract<PageComponent, { type: "announcement_bar" }>["data"]>,
+  ) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div>
+        <Label>Announcement Text</Label>
+        <Input
+          value={data.text}
+          onChange={(e) => onUpdate({ text: e.target.value })}
+        />
+      </div>
+      <div>
+        <Label>Link Label (optional)</Label>
+        <Input
+          value={data.linkText ?? ""}
+          onChange={(e) => onUpdate({ linkText: e.target.value })}
+          placeholder="Shop now"
+        />
+      </div>
+      <div>
+        <Label>Link URL (optional)</Label>
+        <Input
+          value={data.linkUrl ?? ""}
+          onChange={(e) => onUpdate({ linkUrl: e.target.value })}
+          placeholder="/products"
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label>Background</Label>
+          <Input
+            type="color"
+            value={data.backgroundColor}
+            onChange={(e) => onUpdate({ backgroundColor: e.target.value })}
+            className="h-10 p-1"
+          />
+        </div>
+        <div>
+          <Label>Text Color</Label>
+          <Input
+            type="color"
+            value={data.textColor}
+            onChange={(e) => onUpdate({ textColor: e.target.value })}
+            className="h-10 p-1"
+          />
+        </div>
+      </div>
+      <div className="flex items-center justify-between">
+        <Label>Dismissible by visitors</Label>
+        <Switch
+          checked={data.dismissible}
+          onCheckedChange={(checked) => onUpdate({ dismissible: checked })}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TestimonialsEditor({
+  data,
+  onUpdate,
+}: {
+  data: Extract<PageComponent, { type: "testimonials" }>["data"];
+  onUpdate: (
+    u: Partial<Extract<PageComponent, { type: "testimonials" }>["data"]>,
+  ) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div>
+        <Label>Section Title</Label>
+        <Input
+          value={data.title}
+          onChange={(e) => onUpdate({ title: e.target.value })}
+        />
+      </div>
+      <div>
+        <Label>Columns</Label>
+        <Select
+          value={String(data.columns)}
+          onValueChange={(v) => onUpdate({ columns: Number(v) as 2 | 3 })}
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="bg-white">
+            <SelectItem value="2">2 Columns</SelectItem>
+            <SelectItem value="3">3 Columns</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <Label>Testimonials</Label>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              onUpdate({
+                items: [
+                  ...data.items,
+                  {
+                    quote: "Great quality and fast shipping!",
+                    author: "Customer Name",
+                    role: "Verified Buyer",
+                    rating: 5,
+                  },
+                ],
+              })
+            }
+          >
+            <Plus className="h-3.5 w-3.5 mr-1" />
+            Add
+          </Button>
+        </div>
+        {data.items.map((item, idx) => (
+          <Card key={idx} className="p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-gray-500">
+                Quote #{idx + 1}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  onUpdate({
+                    items: data.items.filter((_, i) => i !== idx),
+                  })
+                }
+              >
+                <Trash2 className="h-3.5 w-3.5 text-red-500" />
+              </Button>
+            </div>
+            <Input
+              value={item.quote}
+              placeholder="Customer quote"
+              onChange={(e) => {
+                const next = [...data.items];
+                next[idx] = { ...item, quote: e.target.value };
+                onUpdate({ items: next });
+              }}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                value={item.author}
+                placeholder="Author"
+                onChange={(e) => {
+                  const next = [...data.items];
+                  next[idx] = { ...item, author: e.target.value };
+                  onUpdate({ items: next });
+                }}
+              />
+              <Input
+                value={item.role ?? ""}
+                placeholder="Role"
+                onChange={(e) => {
+                  const next = [...data.items];
+                  next[idx] = { ...item, role: e.target.value };
+                  onUpdate({ items: next });
+                }}
+              />
+            </div>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function NewsletterEditor({
+  data,
+  onUpdate,
+}: {
+  data: Extract<PageComponent, { type: "newsletter" }>["data"];
+  onUpdate: (
+    u: Partial<Extract<PageComponent, { type: "newsletter" }>["data"]>,
+  ) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div>
+        <Label>Heading</Label>
+        <Input
+          value={data.title}
+          onChange={(e) => onUpdate({ title: e.target.value })}
+        />
+      </div>
+      <div>
+        <Label>Subtitle</Label>
+        <Input
+          value={data.subtitle ?? ""}
+          onChange={(e) => onUpdate({ subtitle: e.target.value })}
+        />
+      </div>
+      <div>
+        <Label>Input Placeholder</Label>
+        <Input
+          value={data.placeholder}
+          onChange={(e) => onUpdate({ placeholder: e.target.value })}
+        />
+      </div>
+      <div>
+        <Label>Button Text</Label>
+        <Input
+          value={data.buttonText}
+          onChange={(e) => onUpdate({ buttonText: e.target.value })}
+        />
+      </div>
+      <div>
+        <Label>Background Color</Label>
+        <Input
+          type="color"
+          value={data.backgroundColor || "#f8fafc"}
+          onChange={(e) => onUpdate({ backgroundColor: e.target.value })}
+          className="h-10 p-1"
+        />
+      </div>
+    </div>
   );
 }

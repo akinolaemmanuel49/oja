@@ -18,7 +18,7 @@ interface CanvasAreaProps {
   onSelectComponent: (id: string) => void;
   onDeleteComponent: (id: string) => void;
   onDuplicateComponent: (id: string) => void;
-  viewMode: "desktop" | "mobile";
+  viewMode: "desktop" | "tablet" | "mobile";
   theme: ThemeConfig;
   activePage: PageType;
 }
@@ -37,7 +37,8 @@ export function CanvasArea({
   theme,
   activePage,
 }: CanvasAreaProps) {
-  const canvasMaxWidth = viewMode === "desktop" ? "100%" : "375px";
+  const canvasMaxWidth =
+    viewMode === "desktop" ? "100%" : viewMode === "tablet" ? "768px" : "390px";
 
   return (
     <div className="flex justify-center">
