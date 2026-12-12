@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type HTMLAttributes,
@@ -10,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "../cn";
+import { computeFloatingPosition } from "../lib/floatingPosition";
 
 // ---------------------------------------------------------------------------
 // DropdownMenu — portaled popover menu built from scratch
@@ -112,32 +114,56 @@ export function DropdownMenuContent({
   className,
 }: DropdownMenuContentProps) {
   const { open, triggerRef } = useDropdown();
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [pos, setPos] = useState<{
+    top: number;
+    left: number;
+    maxHeight: number;
+    placement: "top" | "bottom";
+  } | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!open || !triggerRef.current) return;
-    const rect = triggerRef.current.getBoundingClientRect();
-    setPos({ top: rect.bottom + 6, left: rect.left });
-    void contentRef.current;
-  }, [open, triggerRef]);
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) {
+      setPos(null);
+      return;
+    }
 
-  useEffect(() => {
-    if (!open || !pos) return;
-    const el = contentRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const winW = window.innerWidth;
-    let left = pos.left;
-    if (align === "end") left = pos.left - r.width + (triggerRef.current?.offsetWidth ?? 0);
-    if (align === "center") left = pos.left - r.width / 2 + (triggerRef.current?.offsetWidth ?? 0) / 2;
-    if (left + r.width > winW - 8) left = winW - r.width - 8;
-    if (left < 8) left = 8;
-    el.style.left = `${Math.max(0, left)}px`;
-    el.style.top = `${pos.top}px`;
-  }, [open, pos, align, triggerRef]);
+    const update = () => {
+      const trigger = triggerRef.current;
+      const content = contentRef.current;
+      if (!trigger) return;
+      const triggerRect = trigger.getBoundingClientRect();
+      const measuredW = content ? content.offsetWidth : 180;
+      const measuredH = content ? content.scrollHeight : 220;
+      setPos(
+        computeFloatingPosition({
+          triggerRect,
+          contentWidth: measuredW,
+          contentHeight: measuredH,
+          align,
+          sideOffset: 6,
+          viewportPadding: 8,
+          maxHeight: 320,
+        }),
+      );
+    };
+
+    update();
+    const ro = contentRef.current ? new ResizeObserver(update) : null;
+    if (contentRef.current && ro) ro.observe(contentRef.current);
+
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+    };
+  }, [open, align, triggerRef]);
 
   if (typeof document === "undefined") return null;
+
+  const initialY = (pos?.placement ?? "bottom") === "top" ? 4 : -4;
 
   return createPortal(
     <AnimatePresence>
@@ -145,13 +171,20 @@ export function DropdownMenuContent({
         <motion.div
           ref={contentRef}
           role="menu"
-          initial={{ opacity: 0, y: -4, scale: 0.98 }}
+          initial={{ opacity: 0, y: initialY, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -4, scale: 0.98 }}
+          exit={{ opacity: 0, y: initialY, scale: 0.98 }}
           transition={{ type: "spring", stiffness: 500, damping: 30 }}
-          style={{ position: "fixed", top: pos?.top ?? 0, left: pos?.left ?? 0 }}
+          style={{
+            position: "fixed",
+            top: pos?.top ?? 0,
+            left: pos?.left ?? 0,
+            maxHeight: pos?.maxHeight ?? 320,
+            maxWidth: "calc(100vw - 16px)",
+            visibility: pos ? "visible" : "hidden",
+          }}
           className={cn(
-            "z-[1000] min-w-[10rem] rounded-md border bg-card p-1 text-card-foreground shadow-lg",
+            "z-[10000] min-w-[10rem] overflow-auto rounded-md border bg-card p-1 text-card-foreground shadow-lg",
             className,
           )}
         >

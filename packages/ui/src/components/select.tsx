@@ -3,6 +3,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, Check, ChevronUp } from "lucide-react";
 import { cn } from "../cn";
+import { computeFloatingPosition } from "../lib/floatingPosition";
 
 // ---------------------------------------------------------------------------
 // Select — custom portaled dropdown (replaces @radix-ui/react-select)
@@ -158,24 +160,47 @@ interface SelectContentProps {
 
 export function SelectContent({ children, className }: SelectContentProps) {
   const { open, setOpen, triggerRef } = useSelect();
-  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [pos, setPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+    placement: "top" | "bottom";
+  } | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!open || !triggerRef.current) return;
-    const rect = triggerRef.current.getBoundingClientRect();
-    setPos({ top: rect.bottom + 4, left: rect.left, width: rect.width });
-  }, [open, triggerRef]);
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) {
+      setPos(null);
+      return;
+    }
 
-  useEffect(() => {
-    if (!open || !triggerRef.current) return;
     const update = () => {
-      const rect = triggerRef.current!.getBoundingClientRect();
-      setPos({ top: rect.bottom + 4, left: rect.left, width: rect.width });
+      const trigger = triggerRef.current;
+      const content = contentRef.current;
+      if (!trigger) return;
+      const triggerRect = trigger.getBoundingClientRect();
+      const measuredW = content ? content.offsetWidth : triggerRect.width;
+      const measuredH = content ? content.scrollHeight : 240;
+      const computed = computeFloatingPosition({
+        triggerRect,
+        contentWidth: Math.max(triggerRect.width, measuredW),
+        contentHeight: measuredH,
+        sideOffset: 4,
+        viewportPadding: 8,
+        maxHeight: 288,
+      });
+      setPos({ ...computed, width: triggerRect.width });
     };
+
+    update();
+    const ro = contentRef.current ? new ResizeObserver(update) : null;
+    if (contentRef.current && ro) ro.observe(contentRef.current);
+
     window.addEventListener("scroll", update, true);
     window.addEventListener("resize", update);
     return () => {
+      ro?.disconnect();
       window.removeEventListener("scroll", update, true);
       window.removeEventListener("resize", update);
     };
@@ -203,23 +228,33 @@ export function SelectContent({ children, className }: SelectContentProps) {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("mousedown", onDocClick);
     };
-  }, [open, triggerRef]);
+  }, [open, triggerRef, setOpen]);
 
   if (typeof document === "undefined") return null;
 
+  const initialY = (pos?.placement ?? "bottom") === "top" ? 4 : -4;
+
   return createPortal(
     <AnimatePresence>
-      {open && pos && (
+      {open && (
         <motion.div
           ref={contentRef}
           role="listbox"
-          initial={{ opacity: 0, y: -4, scale: 0.98 }}
+          initial={{ opacity: 0, y: initialY, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -4, scale: 0.98 }}
+          exit={{ opacity: 0, y: initialY, scale: 0.98 }}
           transition={{ type: "spring", stiffness: 500, damping: 30 }}
-          style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width }}
+          style={{
+            position: "fixed",
+            top: pos?.top ?? 0,
+            left: pos?.left ?? 0,
+            minWidth: pos?.width ?? undefined,
+            maxWidth: "calc(100vw - 16px)",
+            maxHeight: pos?.maxHeight ?? 288,
+            visibility: pos ? "visible" : "hidden",
+          }}
           className={cn(
-            "z-[1000] max-h-72 overflow-auto rounded-md border bg-card p-1 text-card-foreground shadow-lg",
+            "z-[10000] overflow-auto rounded-md border bg-card p-1 text-card-foreground shadow-lg",
             className,
           )}
         >
