@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import List, Literal
 
-from pydantic import Field, PostgresDsn, SecretStr
+from pydantic import Field, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,6 +37,30 @@ class Settings(BaseSettings):
         description="PostgreSQL connection string, e.g. postgresql://user:pass@localhost:5432/db",
         default=PostgresDsn("postgresql://user:pass@localhost:5432/db"),
     )
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalize_async_database_url(cls, v: object) -> object:
+        if not isinstance(v, str):
+            return v
+        if v.startswith("postgres://"):
+            return "postgresql+asyncpg://" + v[len("postgres://") :]
+        if v.startswith("postgresql://"):
+            return "postgresql+asyncpg://" + v[len("postgresql://") :]
+        return v
+
+    @field_validator("DATABASE_URL_MIGRATION", mode="before")
+    @classmethod
+    def _normalize_migration_database_url(cls, v: object) -> object:
+        if not isinstance(v, str):
+            return v
+        if v.startswith("postgres://"):
+            return "postgresql+psycopg://" + v[len("postgres://") :]
+        if v.startswith("postgresql://"):
+            return "postgresql+psycopg://" + v[len("postgresql://") :]
+        if v.startswith("postgresql+asyncpg://"):
+            return "postgresql+psycopg://" + v[len("postgresql+asyncpg://") :]
+        return v
 
     # App-specific
     ENVIRONMENT: Literal["development", "production"] = Field(
