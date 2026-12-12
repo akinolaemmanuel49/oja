@@ -1,91 +1,142 @@
-export type PageType = "home" | "products" | "product_detail";
+export type Breakpoint = "desktop" | "tablet" | "mobile";
 
-export const PAGE_TYPE_LABELS: Record<PageType, string> = {
-  home: "Home",
-  products: "Products",
-  product_detail: "Product Detail",
-};
+export type PageKind = "home" | "products" | "product_detail" | "custom";
 
-export type SharedComponentType =
-  | "announcement_bar"
-  | "hero"
-  | "banner"
+export type ContainerNodeType = "section" | "container" | "stack" | "grid";
+
+export type PrimitiveNodeType =
+  | "heading"
   | "text"
-  | "image_gallery"
-  | "testimonials"
-  | "newsletter"
+  | "button"
+  | "image"
+  | "badge"
+  | "divider"
   | "spacer";
 
-export type HomeOnlyComponentType = "product_grid" | "product_carousel";
-
-export type ProductsOnlyComponentType =
-  | "products_header"
-  | "products_filter_bar";
-
-export type ProductDetailOnlyComponentType =
-  | "product_images"
-  | "product_info"
+export type CommerceNodeType =
+  | "navbar"
+  | "footer"
+  | "product_grid"
+  | "product_carousel"
+  | "product_filters"
+  | "product_gallery"
+  | "product_buy_box"
   | "product_tabs"
-  | "related_products";
+  | "related_products"
+  | "newsletter";
 
-export type ComponentType =
-  | SharedComponentType
-  | HomeOnlyComponentType
-  | ProductsOnlyComponentType
-  | ProductDetailOnlyComponentType;
+export type NodeType =
+  | ContainerNodeType
+  | PrimitiveNodeType
+  | CommerceNodeType;
 
-export const COMPONENT_TYPE_LABELS: Record<ComponentType, string> = {
-  announcement_bar: "Announcement Bar",
-  hero: "Hero",
-  banner: "Banner",
-  text: "Text",
-  image_gallery: "Image Gallery",
-  testimonials: "Testimonials",
-  newsletter: "Newsletter",
-  spacer: "Spacer",
-  product_grid: "Product Grid",
-  product_carousel: "Product Carousel",
-  products_header: "Products Header",
-  products_filter_bar: "Products Filter Bar",
-  product_images: "Product Images",
-  product_info: "Product Info",
-  product_tabs: "Product Tabs",
-  related_products: "Related Products",
-};
+export interface NodeStyle {
+  display?: "block" | "flex" | "grid" | "inline-flex" | "none";
+  flexDirection?: "row" | "column";
+  flexWrap?: "nowrap" | "wrap";
+  justifyContent?:
+    | "flex-start"
+    | "center"
+    | "flex-end"
+    | "space-between"
+    | "space-around";
+  alignItems?: "stretch" | "flex-start" | "center" | "flex-end";
+  gap?: string;
+  gridTemplateColumns?: string;
+  paddingTop?: string;
+  paddingRight?: string;
+  paddingBottom?: string;
+  paddingLeft?: string;
+  marginTop?: string;
+  marginRight?: string;
+  marginBottom?: string;
+  marginLeft?: string;
+  width?: string;
+  maxWidth?: string;
+  minHeight?: string;
+  height?: string;
+  position?: "static" | "relative" | "absolute";
+  top?: string;
+  right?: string;
+  bottom?: string;
+  left?: string;
+  zIndex?: number;
+  backgroundColor?: string;
+  backgroundImage?: string;
+  backgroundSize?: "cover" | "contain";
+  backgroundPosition?: string;
+  color?: string;
+  fontFamily?: string;
+  fontSize?: string;
+  fontWeight?: string;
+  lineHeight?: string;
+  letterSpacing?: string;
+  textAlign?: "left" | "center" | "right";
+  borderRadius?: string;
+  borderWidth?: string;
+  borderColor?: string;
+  borderStyle?: "solid" | "dashed" | "none";
+  boxShadow?: string;
+  opacity?: number;
+  overflow?: "visible" | "hidden" | "auto";
+}
 
-export const ALLOWED_COMPONENTS_BY_PAGE: Record<PageType, ComponentType[]> = {
-  home: [
-    "announcement_bar",
-    "hero",
-    "banner",
-    "text",
-    "image_gallery",
-    "testimonials",
-    "newsletter",
-    "spacer",
-    "product_grid",
-    "product_carousel",
-  ],
-  products: [
-    "announcement_bar",
-    "products_header",
-    "products_filter_bar",
-    "text",
-    "banner",
-    "newsletter",
-    "spacer",
-  ],
-  product_detail: [
-    "announcement_bar",
-    "product_images",
-    "product_info",
-    "product_tabs",
-    "related_products",
-    "testimonials",
-    "text",
-    "spacer",
-  ],
-};
+export interface CanvasNode {
+  id: string;
+  type: NodeType;
+  name: string;
+  hidden?: boolean;
+  props: Record<string, unknown>;
+  style: NodeStyle;
+  responsive?: {
+    tablet?: Partial<NodeStyle>;
+    mobile?: Partial<NodeStyle>;
+  };
+  children?: CanvasNode[];
+}
+
+export interface ThemeTokens {
+  colors: {
+    primary: string;
+    secondary: string;
+    accent: string;
+    background: string;
+    surface: string;
+    text: string;
+    textMuted: string;
+    border: string;
+  };
+  fonts: {
+    heading: string;
+    body: string;
+    mono: string;
+  };
+  radius: string;
+}
+
+export interface StorefrontPage {
+  id: string;
+  slug: string;
+  title: string;
+  kind: PageKind;
+  meta: {
+    title: string;
+    description?: string;
+  };
+  root: CanvasNode;
+}
+
+export interface StorefrontDesign {
+  version: "2.0";
+  storefrontId: string;
+  storefrontName: string;
+  theme: ThemeTokens;
+  globals: {
+    header: CanvasNode;
+    footer: CanvasNode;
+  };
+  pages: StorefrontPage[];
+}
 
 export type ProductSortOrder =
   | "newest_first"
@@ -103,296 +154,6 @@ export const PRODUCT_SORT_ORDER_LABELS: Record<ProductSortOrder, string> = {
   name_a_z: "Name: A-Z",
   name_z_a: "Name: Z-A",
 };
-
-interface BaseComponent {
-  id: string;
-  type: ComponentType;
-  order: number;
-}
-
-export interface AnnouncementBarComponent extends BaseComponent {
-  type: "announcement_bar";
-  data: {
-    text: string;
-    linkText?: string;
-    linkUrl?: string;
-    backgroundColor: string;
-    textColor: string;
-    dismissible: boolean;
-  };
-}
-
-export interface HeroComponent extends BaseComponent {
-  type: "hero";
-  data: {
-    title: string;
-    subtitle?: string;
-    backgroundImage?: string;
-    backgroundColor?: string;
-    height: "small" | "medium" | "large" | "full";
-    textAlign: "left" | "center" | "right";
-    textColor: string;
-    overlay?: {
-      enabled: boolean;
-      color: string;
-      opacity: number;
-    };
-    cta?: {
-      enabled: boolean;
-      text: string;
-      url: string;
-      style: "primary" | "secondary" | "outline";
-    };
-  };
-}
-
-export interface BannerComponent extends BaseComponent {
-  type: "banner";
-  data: {
-    images: Array<{
-      url: string;
-      alt?: string;
-      link?: string;
-    }>;
-    autoPlay: boolean;
-    interval: number;
-    height: "small" | "medium" | "large";
-    showDots: boolean;
-    showArrows: boolean;
-  };
-}
-
-export interface TextComponent extends BaseComponent {
-  type: "text";
-  data: {
-    content: string;
-    maxWidth: "full" | "narrow" | "medium" | "wide";
-    textAlign: "left" | "center" | "right";
-    backgroundColor?: string;
-    padding: "none" | "small" | "medium" | "large";
-  };
-}
-
-export interface ImageGalleryComponent extends BaseComponent {
-  type: "image_gallery";
-  data: {
-    images: Array<{
-      url: string;
-      alt?: string;
-      caption?: string;
-    }>;
-    layout: "grid" | "masonry";
-    columns: 2 | 3 | 4;
-    gap: "small" | "medium" | "large";
-  };
-}
-
-export interface TestimonialsComponent extends BaseComponent {
-  type: "testimonials";
-  data: {
-    title: string;
-    columns: 2 | 3;
-    items: Array<{
-      quote: string;
-      author: string;
-      role?: string;
-      rating?: number;
-    }>;
-  };
-}
-
-export interface NewsletterComponent extends BaseComponent {
-  type: "newsletter";
-  data: {
-    title: string;
-    subtitle?: string;
-    placeholder: string;
-    buttonText: string;
-    backgroundColor?: string;
-  };
-}
-
-export interface SpacerComponent extends BaseComponent {
-  type: "spacer";
-  data: {
-    height: "small" | "medium" | "large" | "xlarge";
-  };
-}
-
-export interface ProductGridComponent extends BaseComponent {
-  type: "product_grid";
-  data: {
-    title?: string;
-    columns: 2 | 3 | 4 | 5 | 6;
-    limit: number;
-    sortOrder: ProductSortOrder;
-    showPrice: boolean;
-    showSku: boolean;
-    showAddToCart: boolean;
-    cardStyle: "minimal" | "bordered" | "shadow";
-    spacing: "compact" | "normal" | "relaxed";
-  };
-}
-
-export interface ProductCarouselComponent extends BaseComponent {
-  type: "product_carousel";
-  data: {
-    title?: string;
-    limit: number;
-    sortOrder: ProductSortOrder;
-    itemsPerView: 2 | 3 | 4 | 5;
-    showPrice: boolean;
-    showSku: boolean;
-    autoPlay: boolean;
-    interval: number;
-  };
-}
-
-export interface ProductsHeaderComponent extends BaseComponent {
-  type: "products_header";
-  data: {
-    title: string;
-    subtitle?: string;
-    defaultSortOrder: ProductSortOrder;
-    showResultCount: boolean;
-    showSortDropdown: boolean;
-  };
-}
-
-export interface ProductsFilterBarComponent extends BaseComponent {
-  type: "products_filter_bar";
-  data: {
-    showPriceFilter: boolean;
-    showTypeFilter: boolean;
-    filterPosition: "top" | "side";
-    sticky: boolean;
-  };
-}
-
-export interface ProductImagesComponent extends BaseComponent {
-  type: "product_images";
-  data: {
-    layout: "stack" | "grid" | "carousel";
-    mainImageAspect: "square" | "portrait" | "landscape";
-    showThumbnails: boolean;
-    thumbnailPosition: "bottom" | "left";
-    zoomOnHover: boolean;
-    showNavigation: boolean;
-    showCounter: boolean;
-    zoomOnClick: "click" | "double-click" | "none";
-  };
-}
-
-export interface ProductInfoComponent extends BaseComponent {
-  type: "product_info";
-  data: {
-    showSku: boolean;
-    showStockStatus: boolean;
-    showVariantSelector: boolean;
-    variantSelectorStyle: "dropdown" | "buttons";
-    showQuantitySelector: boolean;
-    addToCartButtonText: string;
-    showShareButtons: boolean;
-    pricePosition: "below_name" | "above_cart";
-  };
-}
-
-export interface ProductTabsComponent extends BaseComponent {
-  type: "product_tabs";
-  data: {
-    tabs: Array<{
-      id: string;
-      label: string;
-      content: string;
-      enabled: boolean;
-    }>;
-    defaultTab: string;
-    tabStyle: "underline" | "pills" | "boxed";
-  };
-}
-
-export interface RelatedProductsComponent extends BaseComponent {
-  type: "related_products";
-  data: {
-    title: string;
-    limit: number;
-    sortOrder: ProductSortOrder;
-    columns: 2 | 3 | 4;
-    cardStyle: "minimal" | "bordered" | "shadow";
-  };
-}
-
-export type PageComponent =
-  | AnnouncementBarComponent
-  | HeroComponent
-  | BannerComponent
-  | TextComponent
-  | ImageGalleryComponent
-  | TestimonialsComponent
-  | NewsletterComponent
-  | SpacerComponent
-  | ProductGridComponent
-  | ProductCarouselComponent
-  | ProductsHeaderComponent
-  | ProductsFilterBarComponent
-  | ProductImagesComponent
-  | ProductInfoComponent
-  | ProductTabsComponent
-  | RelatedProductsComponent;
-
-export interface ThemeConfig {
-  colors: {
-    primary: string;
-    secondary: string;
-    accent: string;
-    background: string;
-    text: string;
-    textSecondary: string;
-  };
-  fonts: {
-    heading: string;
-    body: string;
-  };
-  borderRadius: "none" | "small" | "medium" | "large";
-}
-
-export interface PageSpec {
-  version: string;
-  createdAt: string;
-  updatedAt: string;
-  meta: {
-    title: string;
-    description?: string;
-  };
-  theme: ThemeConfig;
-  components: PageComponent[];
-}
-
-export interface StorefrontDesign {
-  version: string;
-  storefrontId: string;
-  storefrontName: string;
-  theme: ThemeConfig;
-  pages: {
-    home: Omit<PageSpec, "theme">;
-    products: Omit<PageSpec, "theme">;
-    product_detail: Omit<PageSpec, "theme">;
-  };
-}
-
-export interface ComponentDefinition {
-  type: ComponentType;
-  label: string;
-  icon: string;
-  description: string;
-  allowedPages: PageType[];
-  defaultData: PageComponent["data"];
-}
-
-export interface DragItem {
-  type: ComponentType;
-  index?: number;
-}
 
 export interface StorefrontVariantLike {
   id: string;
@@ -420,7 +181,7 @@ export interface StorefrontProductLike {
 }
 
 export interface StorefrontAdapter {
-  mode: "preview" | "storefront";
+  mode: "studio" | "preview" | "storefront";
   getProductPath: (productId: string) => string;
   onNavigate: (path: string) => void;
   onAddToCart: (
@@ -428,4 +189,80 @@ export interface StorefrontAdapter {
     variantId: string | null,
     quantity: number,
   ) => Promise<void> | void;
+  cartCount?: number;
+  isSignedIn?: boolean;
+  onOpenCart?: () => void;
+  onOpenAccount?: () => void;
 }
+
+export type CanvasRegion = "header" | "page" | "footer";
+
+export type DropPosition = "before" | "after" | "inside";
+
+export interface StudioEditorBridge {
+  activeRegion: CanvasRegion;
+  breakpoint: Breakpoint;
+  selectedNodeId: string | null;
+  hoveredNodeId: string | null;
+  onSelectNode: (nodeId: string | null, region: CanvasRegion) => void;
+  onHoverNode: (nodeId: string | null) => void;
+  onCommitInlineText: (nodeId: string, region: CanvasRegion, nextText: string) => void;
+  onDuplicateNode: (nodeId: string, region: CanvasRegion) => void;
+  onDeleteNode: (nodeId: string, region: CanvasRegion) => void;
+  onMoveNode: (
+    nodeId: string,
+    region: CanvasRegion,
+    direction: "up" | "down",
+  ) => void;
+  onSelectParent: (nodeId: string, region: CanvasRegion) => void;
+  onDropExistingNode: (
+    sourceId: string,
+    targetId: string,
+    region: CanvasRegion,
+    position: DropPosition,
+  ) => void;
+  onDropNewNode: (
+    paletteKey: string,
+    targetId: string,
+    region: CanvasRegion,
+    position: DropPosition,
+  ) => void;
+  onRequestAddSection?: () => void;
+}
+
+export function isV2Design(value: unknown): value is StorefrontDesign {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Partial<StorefrontDesign>;
+  return (
+    v.version === "2.0" &&
+    Boolean(v.theme) &&
+    Boolean(v.globals?.header) &&
+    Boolean(v.globals?.footer) &&
+    Array.isArray(v.pages) &&
+    v.pages.length > 0
+  );
+}
+
+export const NODE_TYPE_LABELS: Record<NodeType, string> = {
+  section: "Section",
+  container: "Container",
+  stack: "Stack",
+  grid: "Grid",
+  heading: "Heading",
+  text: "Text",
+  button: "Button",
+  image: "Image",
+  badge: "Badge",
+  divider: "Divider",
+  spacer: "Spacer",
+  navbar: "Global Header",
+  footer: "Global Footer",
+  product_grid: "Product Grid",
+  product_carousel: "Product Carousel",
+  product_filters: "Filter & Sort Bar",
+  product_gallery: "Product Gallery",
+  product_buy_box: "Product Buy Box",
+  product_tabs: "Product Tabs",
+  related_products: "Related Products",
+  newsletter: "Newsletter",
+};

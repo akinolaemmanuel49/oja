@@ -1,7 +1,7 @@
 export * from "./types";
-export * from "./themePresets";
+export * from "./tree";
+export * from "./templates";
 export {
   StorefrontRenderer,
-  ProductImagesRenderer,
   type StorefrontRendererProps,
 } from "./StorefrontRenderer";

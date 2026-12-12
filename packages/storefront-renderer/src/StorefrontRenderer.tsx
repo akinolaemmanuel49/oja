@@ -1,25 +1,38 @@
 import {
   useState,
   useMemo,
-  createContext,
-  useContext,
   useEffect,
   useCallback,
+  useRef,
+  createContext,
+  useContext,
+  type CSSProperties,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Package,
   SlidersHorizontal,
   ShoppingCart,
+  ShoppingBag,
+  User,
+  Menu,
   ChevronLeft,
   ChevronRight,
   X,
   ZoomIn,
-  Star,
   Mail,
+  ArrowUp,
+  ArrowDown,
+  Copy,
+  Trash2,
+  CornerLeftUp,
+  GripVertical,
+  Plus,
 } from "lucide-react";
 import {
   Button,
+  Input,
   Label,
   Select,
   SelectContent,
@@ -32,18 +45,31 @@ import {
 } from "@oja/ui";
 import { motion } from "motion/react";
 import type {
-  PageSpec,
-  PageComponent,
-  ThemeConfig,
+  Breakpoint,
+  CanvasNode,
+  CanvasRegion,
+  DropPosition,
+  NodeStyle,
+  ProductSortOrder,
+  StorefrontAdapter,
+  StorefrontDesign,
+  StorefrontPage,
   StorefrontProductLike,
   StorefrontVariantLike,
-  StorefrontAdapter,
+  StudioEditorBridge,
+  ThemeTokens,
 } from "./types";
+import { findNode, isContainerType, resolveNodeStyle } from "./tree";
+
+// ============================================================================
+// CONTEXTS
+// ============================================================================
 
 interface FilterState {
+  search: string;
   priceRange: [number, number];
   productType: "all" | "simple" | "variable";
-  sortOrder: string;
+  sortOrder: ProductSortOrder;
 }
 
 interface FilterContextValue {
@@ -56,17 +82,15 @@ interface FilterContextValue {
 const FilterContext = createContext<FilterContextValue | null>(null);
 
 function useFilters() {
-  const context = useContext(FilterContext);
-  if (!context) {
-    throw new Error("useFilters must be used within FilterProvider");
-  }
-  return context;
+  const ctx = useContext(FilterContext);
+  if (!ctx) throw new Error("useFilters must be used inside StorefrontRenderer");
+  return ctx;
 }
 
 interface ProductDetailContextValue {
   selectedVariantId: string | null;
   setSelectedVariantId: (id: string | null) => void;
-  product: StorefrontProductLike;
+  product?: StorefrontProductLike;
 }
 
 const ProductDetailContext = createContext<ProductDetailContextValue | null>(
@@ -74,72 +98,119 @@ const ProductDetailContext = createContext<ProductDetailContextValue | null>(
 );
 
 function useProductDetail() {
-  const context = useContext(ProductDetailContext);
-  if (!context) {
-    throw new Error(
-      "useProductDetail must be used within ProductDetailProvider",
-    );
-  }
-  return context;
-}
-
-const AdapterContext = createContext<StorefrontAdapter | null>(null);
-
-function useAdapter() {
-  const ctx = useContext(AdapterContext);
-  if (!ctx) {
-    throw new Error("StorefrontRenderer requires a StorefrontAdapter");
-  }
+  const ctx = useContext(ProductDetailContext);
+  if (!ctx)
+    throw new Error("useProductDetail must be used inside StorefrontRenderer");
   return ctx;
 }
 
+interface DropIndicatorState {
+  targetId: string;
+  region: CanvasRegion;
+  position: DropPosition;
+}
+
+interface RuntimeContextValue {
+  design: StorefrontDesign;
+  theme: ThemeTokens;
+  breakpoint: Breakpoint;
+  adapter: StorefrontAdapter;
+  products: StorefrontProductLike[];
+  currentProduct?: StorefrontProductLike;
+  editor?: StudioEditorBridge;
+  dropIndicator: DropIndicatorState | null;
+  setDropIndicator: (next: DropIndicatorState | null) => void;
+}
+
+const RuntimeContext = createContext<RuntimeContextValue | null>(null);
+
+function useRuntime() {
+  const ctx = useContext(RuntimeContext);
+  if (!ctx) throw new Error("useRuntime must be used inside StorefrontRenderer");
+  return ctx;
+}
+
+function useLiveBreakpoint(forced?: Breakpoint): Breakpoint {
+  const getBp = (): Breakpoint => {
+    if (forced) return forced;
+    if (typeof window === "undefined") return "desktop";
+    if (window.innerWidth <= 640) return "mobile";
+    if (window.innerWidth <= 1024) return "tablet";
+    return "desktop";
+  };
+
+  const [bp, setBp] = useState<Breakpoint>(getBp);
+
+  useEffect(() => {
+    if (forced) {
+      setBp(forced);
+      return;
+    }
+    const onResize = () => setBp(getBp());
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forced]);
+
+  return forced ?? bp;
+}
+
+// ============================================================================
+// MAIN RENDERER
+// ============================================================================
+
 export interface StorefrontRendererProps {
-  spec: PageSpec;
+  design: StorefrontDesign;
+  page: StorefrontPage;
   adapter: StorefrontAdapter;
   storefrontProducts?: StorefrontProductLike[];
   currentProduct?: StorefrontProductLike;
+  forcedBreakpoint?: Breakpoint;
+  editor?: StudioEditorBridge;
   productSelector?: ReactNode;
 }
 
 export function StorefrontRenderer({
-  spec,
+  design,
+  page,
   adapter,
   storefrontProducts = [],
   currentProduct,
+  forcedBreakpoint,
+  editor,
   productSelector,
 }: StorefrontRendererProps) {
+  const breakpoint = useLiveBreakpoint(editor?.breakpoint ?? forcedBreakpoint);
+
   const { priceMin, priceMax } = useMemo(() => {
     const prices = storefrontProducts
       .filter((p) => p.is_visible)
       .map((p) => {
         if (p.product_type === "simple") return p.base_price ?? 0;
-        const variantPrices = p.variants?.map((v) => v.price ?? 0) ?? [];
-        return variantPrices.length > 0 ? Math.min(...variantPrices) : 0;
+        const vp = p.variants?.map((v) => v.price ?? 0) ?? [];
+        return vp.length > 0 ? Math.min(...vp) : 0;
       })
-      .filter((price) => price > 0);
-
-    if (prices.length === 0) return { priceMin: 0, priceMax: 100000 };
-
-    return {
-      priceMin: 0,
-      priceMax: Math.max(...prices),
-    };
+      .filter((n) => n > 0);
+    if (prices.length === 0) return { priceMin: 0, priceMax: 150000 };
+    return { priceMin: 0, priceMax: Math.max(...prices) };
   }, [storefrontProducts]);
 
   const [filters, setFilters] = useState<FilterState>({
+    search: "",
     priceRange: [priceMin, priceMax],
     productType: "all",
     sortOrder: "newest_first",
   });
 
   useEffect(() => {
-    setFilters((prev) => {
-      const [min, max] = prev.priceRange;
-      return {
-        ...prev,
-        priceRange: [Math.max(min, priceMin), Math.min(max, priceMax)],
-      };
-    });
+    setFilters((prev) => ({
+      ...prev,
+      priceRange: [
+        Math.max(prev.priceRange[0], priceMin),
+        Math.min(prev.priceRange[1], priceMax) || priceMax,
+      ],
+    }));
   }, [priceMin, priceMax]);
 
   const updateFilters = useCallback((updates: Partial<FilterState>) => {
@@ -147,10 +218,19 @@ export function StorefrontRenderer({
   }, []);
 
   const filteredProducts = useMemo(() => {
-    let result = storefrontProducts.filter((p) => p.is_visible);
+    let list = storefrontProducts.filter((p) => p.is_visible);
+
+    if (filters.search.trim()) {
+      const q = filters.search.trim().toLowerCase();
+      list = list.filter(
+        (p) =>
+          p.product_name.toLowerCase().includes(q) ||
+          (p.sku ?? "").toLowerCase().includes(q),
+      );
+    }
 
     const [min, max] = filters.priceRange;
-    result = result.filter((p) => {
+    list = list.filter((p) => {
       const price =
         p.product_type === "simple"
           ? (p.base_price ?? 0)
@@ -159,51 +239,31 @@ export function StorefrontRenderer({
     });
 
     if (filters.productType !== "all") {
-      result = result.filter((p) => p.product_type === filters.productType);
+      list = list.filter((p) => p.product_type === filters.productType);
     }
 
     switch (filters.sortOrder) {
       case "newest_first":
-        result.sort((a, b) => (b.display_order ?? 0) - (a.display_order ?? 0));
+        list.sort((a, b) => (b.display_order ?? 0) - (a.display_order ?? 0));
         break;
       case "oldest_first":
-        result.sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
+        list.sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
         break;
       case "price_low_high":
-        result.sort((a, b) => {
-          const priceA =
-            a.product_type === "simple"
-              ? (a.base_price ?? 0)
-              : Math.min(...(a.variants?.map((v) => v.price ?? 0) ?? [0]));
-          const priceB =
-            b.product_type === "simple"
-              ? (b.base_price ?? 0)
-              : Math.min(...(b.variants?.map((v) => v.price ?? 0) ?? [0]));
-          return priceA - priceB;
-        });
+        list.sort((a, b) => minProductPrice(a) - minProductPrice(b));
         break;
       case "price_high_low":
-        result.sort((a, b) => {
-          const priceA =
-            a.product_type === "simple"
-              ? (a.base_price ?? 0)
-              : Math.max(...(a.variants?.map((v) => v.price ?? 0) ?? [0]));
-          const priceB =
-            b.product_type === "simple"
-              ? (b.base_price ?? 0)
-              : Math.max(...(b.variants?.map((v) => v.price ?? 0) ?? [0]));
-          return priceB - priceA;
-        });
+        list.sort((a, b) => maxProductPrice(b) - maxProductPrice(a));
         break;
       case "name_a_z":
-        result.sort((a, b) => a.product_name.localeCompare(b.product_name));
+        list.sort((a, b) => a.product_name.localeCompare(b.product_name));
         break;
       case "name_z_a":
-        result.sort((a, b) => b.product_name.localeCompare(a.product_name));
+        list.sort((a, b) => b.product_name.localeCompare(a.product_name));
         break;
     }
 
-    return result;
+    return list;
   }, [storefrontProducts, filters]);
 
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
@@ -228,744 +288,1323 @@ export function StorefrontRenderer({
     () => ({
       selectedVariantId,
       setSelectedVariantId,
-      product: currentProduct!,
+      product: currentProduct,
     }),
     [selectedVariantId, currentProduct],
   );
 
-  const content = (
-    <div
-      style={{
-        fontFamily: spec.theme.fonts.body,
-        color: spec.theme.colors.text,
-        backgroundColor: spec.theme.colors.background,
-      }}
-    >
-      {adapter.mode === "preview" && storefrontProducts.length > 0 && (
-        <div className="px-4 py-2 bg-blue-50 border-b border-blue-200">
-          {productSelector ? (
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-0">
-              {productSelector}
-            </div>
-          ) : (
-            <div className="text-center">
-              <span className="text-sm text-blue-900">
-                Preview Mode • {storefrontProducts.length} products loaded •{" "}
-                {filteredProducts.length} visible after filters
-              </span>
-            </div>
-          )}
-        </div>
-      )}
+  const [dropIndicator, setDropIndicator] =
+    useState<DropIndicatorState | null>(null);
+  const canvasRootRef = useRef<HTMLDivElement | null>(null);
 
-      {[...spec.components]
-        .sort((a, b) => a.order - b.order)
-        .map((component) => (
-          <ComponentRenderer
-            key={component.id}
-            component={component}
-            theme={spec.theme}
-            products={filteredProducts}
-            currentProduct={currentProduct}
-          />
-        ))}
-    </div>
+  const runtimeValue = useMemo<RuntimeContextValue>(
+    () => ({
+      design,
+      theme: design.theme,
+      breakpoint,
+      adapter,
+      products: filteredProducts,
+      currentProduct,
+      editor,
+      dropIndicator,
+      setDropIndicator,
+    }),
+    [
+      design,
+      breakpoint,
+      adapter,
+      filteredProducts,
+      currentProduct,
+      editor,
+      dropIndicator,
+    ],
   );
 
   return (
-    <AdapterContext.Provider value={adapter}>
+    <RuntimeContext.Provider value={runtimeValue}>
       <FilterContext.Provider
         value={{ filters, updateFilters, priceMin, priceMax }}
       >
-        {currentProduct ? (
-          <ProductDetailContext.Provider value={productDetailValue}>
-            {content}
-          </ProductDetailContext.Provider>
-        ) : (
-          content
-        )}
+        <ProductDetailContext.Provider value={productDetailValue}>
+          <div
+            ref={canvasRootRef}
+            onClick={() => {
+              if (editor) editor.onSelectNode(null, editor.activeRegion);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setDropIndicator(null);
+              }
+            }}
+            className="min-h-full w-full flex flex-col overflow-x-hidden"
+            style={{
+              fontFamily: design.theme.fonts.body,
+              color: design.theme.colors.text,
+              backgroundColor: design.theme.colors.background,
+            }}
+          >
+            {productSelector && (
+              <div className="px-4 py-2 bg-zinc-900 text-zinc-100 text-xs flex flex-wrap items-center justify-center gap-3 border-b border-zinc-800">
+                {productSelector}
+              </div>
+            )}
+
+            {/* Global Header */}
+            {design.globals?.header && (
+              <NodeRenderer
+                node={design.globals.header}
+                region="header"
+                isRoot
+              />
+            )}
+
+            {/* Page Tree */}
+            <main className="flex-1 flex flex-col">
+              <NodeRenderer node={page.root} region="page" isRoot />
+              {editor?.onRequestAddSection && (
+                <div className="px-6 py-8 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      editor.onRequestAddSection?.();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-zinc-300 bg-zinc-50/80 px-4 py-2 text-xs font-medium text-zinc-600 transition-colors hover:border-blue-500 hover:bg-blue-50/40 hover:text-blue-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Section
+                  </button>
+                </div>
+              )}
+            </main>
+
+            {/* Global Footer */}
+            {design.globals?.footer && (
+              <NodeRenderer
+                node={design.globals.footer}
+                region="footer"
+                isRoot
+              />
+            )}
+          </div>
+
+          {editor && (
+            <StudioOverlayPortal
+              canvasRootRef={canvasRootRef}
+              design={design}
+              page={page}
+              editor={editor}
+              dropIndicator={dropIndicator}
+            />
+          )}
+        </ProductDetailContext.Provider>
       </FilterContext.Provider>
-    </AdapterContext.Provider>
+    </RuntimeContext.Provider>
   );
 }
 
-function ComponentRenderer({
-  component,
-  theme,
-  products,
-  currentProduct,
+function minProductPrice(p: StorefrontProductLike): number {
+  if (p.product_type === "simple") return p.base_price ?? 0;
+  return Math.min(...(p.variants?.map((v) => v.price ?? 0) ?? [0]));
+}
+
+function maxProductPrice(p: StorefrontProductLike): number {
+  if (p.product_type === "simple") return p.base_price ?? 0;
+  return Math.max(...(p.variants?.map((v) => v.price ?? 0) ?? [0]));
+}
+
+// ============================================================================
+// STYLE RESOLUTION
+// ============================================================================
+
+function toCssStyle(s: NodeStyle): CSSProperties {
+  const css: CSSProperties = {};
+  if (s.display) css.display = s.display;
+  if (s.flexDirection) css.flexDirection = s.flexDirection;
+  if (s.flexWrap) css.flexWrap = s.flexWrap;
+  if (s.justifyContent) css.justifyContent = s.justifyContent;
+  if (s.alignItems) css.alignItems = s.alignItems;
+  if (s.gap) css.gap = s.gap;
+  if (s.gridTemplateColumns) css.gridTemplateColumns = s.gridTemplateColumns;
+  if (s.paddingTop) css.paddingTop = s.paddingTop;
+  if (s.paddingRight) css.paddingRight = s.paddingRight;
+  if (s.paddingBottom) css.paddingBottom = s.paddingBottom;
+  if (s.paddingLeft) css.paddingLeft = s.paddingLeft;
+  if (s.marginTop) css.marginTop = s.marginTop;
+  if (s.marginRight) css.marginRight = s.marginRight;
+  if (s.marginBottom) css.marginBottom = s.marginBottom;
+  if (s.marginLeft) css.marginLeft = s.marginLeft;
+  if (s.width) css.width = s.width;
+  if (s.maxWidth) css.maxWidth = s.maxWidth;
+  if (s.minHeight) css.minHeight = s.minHeight;
+  if (s.height) css.height = s.height;
+  if (s.position) css.position = s.position;
+  if (s.top) css.top = s.top;
+  if (s.right) css.right = s.right;
+  if (s.bottom) css.bottom = s.bottom;
+  if (s.left) css.left = s.left;
+  if (s.zIndex !== undefined) css.zIndex = s.zIndex;
+  if (s.backgroundColor) css.backgroundColor = s.backgroundColor;
+  if (s.backgroundImage) {
+    css.backgroundImage = `url(${s.backgroundImage})`;
+    css.backgroundSize = s.backgroundSize ?? "cover";
+    css.backgroundPosition = s.backgroundPosition ?? "center";
+  }
+  if (s.color) css.color = s.color;
+  if (s.fontFamily) css.fontFamily = s.fontFamily;
+  if (s.fontSize) css.fontSize = s.fontSize;
+  if (s.fontWeight) css.fontWeight = s.fontWeight;
+  if (s.lineHeight) css.lineHeight = s.lineHeight;
+  if (s.letterSpacing) css.letterSpacing = s.letterSpacing;
+  if (s.textAlign) css.textAlign = s.textAlign;
+  if (s.borderRadius) css.borderRadius = s.borderRadius;
+  if (s.borderWidth) {
+    css.borderWidth = s.borderWidth;
+    css.borderStyle = s.borderStyle ?? "solid";
+  }
+  if (s.borderColor) css.borderColor = s.borderColor;
+  if (s.boxShadow) css.boxShadow = s.boxShadow;
+  if (s.opacity !== undefined) css.opacity = s.opacity;
+  if (s.overflow) css.overflow = s.overflow;
+  return css;
+}
+
+// ============================================================================
+// STUDIO PORTAL OVERLAYS (ALWAYS ON TOP) + RECURSIVE NODE RENDERER
+// ============================================================================
+
+interface BoxRect {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+function measureStudioNodeRect(
+  rootEl: HTMLElement | null,
+  nodeId: string | null | undefined,
+  region: CanvasRegion,
+): BoxRect | null {
+  if (!rootEl || !nodeId) return null;
+  const escapedId = nodeId.replace(/"/g, '\\"');
+  const el = rootEl.querySelector<HTMLElement>(
+    `[data-studio-node-id="${escapedId}"][data-studio-region="${region}"]`,
+  );
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return null;
+  return { top: r.top, left: r.left, width: r.width, height: r.height };
+}
+
+function StudioOverlayPortal({
+  canvasRootRef,
+  design,
+  page,
+  editor,
+  dropIndicator,
 }: {
-  component: PageComponent;
-  theme: ThemeConfig;
-  products: StorefrontProductLike[];
-  currentProduct?: StorefrontProductLike;
+  canvasRootRef: React.RefObject<HTMLDivElement | null>;
+  design: StorefrontDesign;
+  page: StorefrontPage;
+  editor: StudioEditorBridge;
+  dropIndicator: DropIndicatorState | null;
 }) {
-  switch (component.type) {
-    case "announcement_bar":
-      return <AnnouncementBarRenderer component={component} />;
-    case "hero":
-      return <HeroRenderer component={component} theme={theme} />;
-    case "banner":
-      return <BannerRenderer component={component} />;
-    case "text":
-      return <TextRenderer component={component} theme={theme} />;
+  const [rects, setRects] = useState<{
+    selected: BoxRect | null;
+    hovered: BoxRect | null;
+    drop: BoxRect | null;
+  }>({ selected: null, hovered: null, drop: null });
+
+  const syncRects = useCallback(() => {
+    const rootEl = canvasRootRef.current;
+    const hoveredEl =
+      editor.hoveredNodeId && rootEl
+        ? rootEl.querySelector<HTMLElement>(
+            `[data-studio-node-id="${editor.hoveredNodeId.replace(/"/g, '\\"')}"]`,
+          )
+        : null;
+    const hRect = hoveredEl ? hoveredEl.getBoundingClientRect() : null;
+    setRects({
+      selected: measureStudioNodeRect(
+        rootEl,
+        editor.selectedNodeId,
+        editor.activeRegion,
+      ),
+      hovered:
+        hRect && (hRect.width > 0 || hRect.height > 0)
+          ? {
+              top: hRect.top,
+              left: hRect.left,
+              width: hRect.width,
+              height: hRect.height,
+            }
+          : null,
+      drop: dropIndicator
+        ? measureStudioNodeRect(
+            rootEl,
+            dropIndicator.targetId,
+            dropIndicator.region,
+          )
+        : null,
+    });
+  }, [
+    canvasRootRef,
+    editor.selectedNodeId,
+    editor.activeRegion,
+    editor.hoveredNodeId,
+    dropIndicator,
+  ]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(syncRects);
+    const rootEl = canvasRootRef.current;
+
+    const ro = rootEl ? new ResizeObserver(syncRects) : null;
+    if (rootEl && ro) ro.observe(rootEl);
+
+    const mo = rootEl ? new MutationObserver(syncRects) : null;
+    if (rootEl && mo) {
+      mo.observe(rootEl, { childList: true, subtree: true, attributes: true });
+    }
+
+    window.addEventListener("scroll", syncRects, true);
+    window.addEventListener("resize", syncRects);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener("scroll", syncRects, true);
+      window.removeEventListener("resize", syncRects);
+    };
+  }, [syncRects, canvasRootRef, design, page]);
+
+  if (typeof document === "undefined") return null;
+
+  const regionRoot =
+    editor.activeRegion === "header"
+      ? design.globals.header
+      : editor.activeRegion === "footer"
+        ? design.globals.footer
+        : page.root;
+  const selectedNode = editor.selectedNodeId
+    ? findNode(regionRoot, editor.selectedNodeId)
+    : null;
+  const isSelectedRoot = Boolean(
+    selectedNode && selectedNode.id === regionRoot.id,
+  );
+
+  const hoveredEl =
+    editor.hoveredNodeId && canvasRootRef.current
+      ? canvasRootRef.current.querySelector<HTMLElement>(
+          `[data-studio-node-id="${editor.hoveredNodeId.replace(/"/g, '\\"')}"]`,
+        )
+      : null;
+  const hoveredName = hoveredEl?.getAttribute("data-studio-name") ?? "";
+
+  const toolbarTop = rects.selected
+    ? rects.selected.top >= 42
+      ? rects.selected.top - 28
+      : Math.min(
+          window.innerHeight - 36,
+          Math.max(4, rects.selected.top + rects.selected.height + 4),
+        )
+    : 0;
+  const toolbarLeft = rects.selected
+    ? Math.max(8, Math.min(rects.selected.left, window.innerWidth - 260))
+    : 0;
+
+  return createPortal(
+    <div className="fixed inset-0 pointer-events-none z-[9999]">
+      {/* Hover outline & label */}
+      {!dropIndicator &&
+        rects.hovered &&
+        editor.hoveredNodeId &&
+        editor.hoveredNodeId !== editor.selectedNodeId && (
+          <div
+            style={{
+              top: rects.hovered.top,
+              left: rects.hovered.left,
+              width: rects.hovered.width,
+              height: rects.hovered.height,
+            }}
+            className="fixed border border-dashed border-blue-400"
+          >
+            {hoveredName && (
+              <span
+                style={{
+                  top: rects.hovered.top >= 24 ? -20 : 2,
+                }}
+                className="absolute left-0 rounded bg-blue-500 px-1.5 py-0.5 text-[10px] font-medium text-white shadow whitespace-nowrap"
+              >
+                {hoveredName}
+              </span>
+            )}
+          </div>
+        )}
+
+      {/* Drop target indicator */}
+      {dropIndicator && rects.drop && (
+        <>
+          {dropIndicator.position === "inside" ? (
+            <div
+              style={{
+                top: rects.drop.top,
+                left: rects.drop.left,
+                width: rects.drop.width,
+                height: rects.drop.height,
+              }}
+              className="fixed border-2 border-blue-500 bg-blue-500/10 rounded-xs"
+            />
+          ) : (
+            <div
+              style={{
+                top:
+                  dropIndicator.position === "before"
+                    ? rects.drop.top - 1
+                    : rects.drop.top + rects.drop.height - 1,
+                left: rects.drop.left,
+                width: rects.drop.width,
+              }}
+              className="fixed h-0.5 bg-blue-600 shadow-[0_0_0_2px_rgba(37,99,235,0.2)]"
+            />
+          )}
+        </>
+      )}
+
+      {/* Selected outline & always-on-top interactive toolbar */}
+      {rects.selected && selectedNode && (
+        <>
+          <div
+            style={{
+              top: rects.selected.top,
+              left: rects.selected.left,
+              width: rects.selected.width,
+              height: rects.selected.height,
+            }}
+            className="fixed border-2 border-blue-600"
+          />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ top: toolbarTop, left: toolbarLeft }}
+            className="fixed pointer-events-auto flex items-center gap-0.5 rounded bg-blue-600 px-1.5 py-0.5 text-[11px] font-medium text-white shadow-lg whitespace-nowrap"
+          >
+            <GripVertical className="h-3 w-3 opacity-75" />
+            <span className="px-1 font-semibold max-w-[140px] truncate">
+              {selectedNode.name}
+            </span>
+            {!isSelectedRoot && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    editor.onSelectParent(selectedNode.id, editor.activeRegion)
+                  }
+                  title="Select parent"
+                  className="rounded p-0.5 hover:bg-blue-500"
+                >
+                  <CornerLeftUp className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    editor.onMoveNode(selectedNode.id, editor.activeRegion, "up")
+                  }
+                  title="Move up"
+                  className="rounded p-0.5 hover:bg-blue-500"
+                >
+                  <ArrowUp className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    editor.onMoveNode(
+                      selectedNode.id,
+                      editor.activeRegion,
+                      "down",
+                    )
+                  }
+                  title="Move down"
+                  className="rounded p-0.5 hover:bg-blue-500"
+                >
+                  <ArrowDown className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    editor.onDuplicateNode(selectedNode.id, editor.activeRegion)
+                  }
+                  title="Duplicate"
+                  className="rounded p-0.5 hover:bg-blue-500"
+                >
+                  <Copy className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    editor.onDeleteNode(selectedNode.id, editor.activeRegion)
+                  }
+                  title="Delete"
+                  className="rounded p-0.5 hover:bg-red-500"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>,
+    document.body,
+  );
+}
+
+function applyMobileStyleFallbacks(
+  node: CanvasNode,
+  resolved: NodeStyle,
+  breakpoint: Breakpoint,
+): NodeStyle {
+  if (breakpoint !== "mobile") return resolved;
+  const mobileOverride = node.responsive?.mobile;
+  const next: NodeStyle = { ...resolved };
+
+  const clampPx = (val: string | undefined, maxPx: number): string | undefined => {
+    if (!val || !val.endsWith("px")) return val;
+    const n = parseFloat(val);
+    if (Number.isNaN(n) || n <= maxPx) return val;
+    return `${maxPx}px`;
+  };
+
+  if (node.type === "grid" && !mobileOverride?.gridTemplateColumns) {
+    next.gridTemplateColumns = "1fr";
+    if (!mobileOverride?.gap) next.gap = clampPx(next.gap, 16) ?? "16px";
+  }
+
+  if (node.type === "heading" && !mobileOverride?.fontSize) {
+    if (next.fontSize?.endsWith("px")) {
+      const px = parseFloat(next.fontSize);
+      if (!Number.isNaN(px) && px > 34) {
+        next.fontSize = `${Math.min(Math.round(px * 0.62), 34)}px`;
+        next.lineHeight = next.lineHeight ?? "1.15";
+      }
+    }
+  }
+
+  if (node.type === "section") {
+    if (!mobileOverride?.paddingLeft) {
+      next.paddingLeft = clampPx(next.paddingLeft, 16);
+    }
+    if (!mobileOverride?.paddingRight) {
+      next.paddingRight = clampPx(next.paddingRight, 16);
+    }
+    if (!mobileOverride?.paddingTop) {
+      next.paddingTop = clampPx(next.paddingTop, 48);
+    }
+    if (!mobileOverride?.paddingBottom) {
+      next.paddingBottom = clampPx(next.paddingBottom, 48);
+    }
+  }
+
+  if (
+    node.type === "stack" &&
+    next.flexDirection === "row" &&
+    !mobileOverride?.flexWrap &&
+    !next.flexWrap
+  ) {
+    next.flexWrap = "wrap";
+  }
+
+  return next;
+}
+
+function NodeRenderer({
+  node,
+  region,
+  isRoot = false,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+  isRoot?: boolean;
+}) {
+  const { breakpoint, editor, adapter, theme, setDropIndicator } =
+    useRuntime();
+  const [inlineEditing, setInlineEditing] = useState(false);
+
+  if (node.hidden) return null;
+
+  const resolved = applyMobileStyleFallbacks(
+    node,
+    resolveNodeStyle(node, breakpoint),
+    breakpoint,
+  );
+  const cssStyle = toCssStyle(resolved);
+
+  const isInlineEditable =
+    Boolean(editor) &&
+    (node.type === "heading" ||
+      node.type === "text" ||
+      node.type === "button" ||
+      node.type === "badge");
+
+  const computeDropPos = (e: React.DragEvent): DropPosition => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relY = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+    if (isContainerType(node.type)) {
+      if (relY < 0.25) return "before";
+      if (relY > 0.75) return "after";
+      return "inside";
+    }
+    return relY < 0.5 ? "before" : "after";
+  };
+
+  const studioAttrs = editor
+    ? {
+        "data-studio-node-id": node.id,
+        "data-studio-region": region,
+        "data-studio-name": node.name,
+        draggable: !isRoot && !inlineEditing,
+        onClick: (e: React.MouseEvent) => {
+          e.stopPropagation();
+          editor.onSelectNode(node.id, region);
+        },
+        onDoubleClick: (e: React.MouseEvent) => {
+          if (!isInlineEditable) return;
+          e.stopPropagation();
+          setInlineEditing(true);
+        },
+        onMouseEnter: (e: React.MouseEvent) => {
+          e.stopPropagation();
+          editor.onHoverNode(node.id);
+        },
+        onMouseLeave: (e: React.MouseEvent) => {
+          e.stopPropagation();
+          if (editor.hoveredNodeId === node.id) editor.onHoverNode(null);
+        },
+        onDragStart: (e: React.DragEvent) => {
+          if (isRoot || inlineEditing) return;
+          e.stopPropagation();
+          e.dataTransfer.setData("application/x-oja-node-id", node.id);
+          e.dataTransfer.setData("application/x-oja-node-region", region);
+          e.dataTransfer.effectAllowed = "move";
+        },
+        onDragOver: (e: React.DragEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = e.dataTransfer.types.includes(
+            "application/x-oja-palette-key",
+          )
+            ? "copy"
+            : "move";
+          setDropIndicator({
+            targetId: node.id,
+            region,
+            position: computeDropPos(e),
+          });
+        },
+        onDrop: (e: React.DragEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const pos = computeDropPos(e);
+          setDropIndicator(null);
+
+          const paletteKey = e.dataTransfer.getData(
+            "application/x-oja-palette-key",
+          );
+          if (paletteKey) {
+            editor.onDropNewNode(paletteKey, node.id, region, pos);
+            return;
+          }
+
+          const sourceId = e.dataTransfer.getData("application/x-oja-node-id");
+          const sourceRegion = e.dataTransfer.getData(
+            "application/x-oja-node-region",
+          ) as CanvasRegion;
+          if (sourceId && sourceRegion === region) {
+            editor.onDropExistingNode(sourceId, node.id, region, pos);
+          }
+        },
+        onDragEnd: () => {
+          setDropIndicator(null);
+        },
+      }
+    : {};
+
+  const isNodeSelected = Boolean(
+    editor && editor.selectedNodeId === node.id && editor.activeRegion === region,
+  );
+  const studioClass = editor
+    ? isNodeSelected && !isRoot
+      ? "cursor-grab active:cursor-grabbing"
+      : "cursor-pointer"
+    : "";
+
+  const renderChildren = () =>
+    node.children?.map((child) => (
+      <NodeRenderer key={child.id} node={child} region={region} />
+    ));
+
+  // Container nodes
+  if (
+    node.type === "section" ||
+    node.type === "container" ||
+    node.type === "stack" ||
+    node.type === "grid"
+  ) {
+    const Tag = node.type === "section" ? "section" : "div";
+    const isEmptyStudioContainer =
+      Boolean(editor) && !isRoot && (!node.children || node.children.length === 0);
+
+    return (
+      <Tag
+        style={cssStyle}
+        className={cn(
+          "w-full",
+          isEmptyStudioContainer &&
+            "min-h-[64px] border border-dashed border-zinc-300/80 flex items-center justify-center",
+          studioClass,
+        )}
+        {...studioAttrs}
+      >
+        {isEmptyStudioContainer ? (
+          <span className="text-[11px] text-zinc-400 pointer-events-none">
+            Empty {node.name} — drop or insert blocks here
+          </span>
+        ) : (
+          renderChildren()
+        )}
+      </Tag>
+    );
+  }
+
+  // Heading / Text / Badge with inline double-click editing
+  if (node.type === "heading") {
+    const level = (node.props.level as string) || "h2";
+    const text = String(node.props.text ?? "");
+    const HeadingTag =
+      level === "h1" ? "h1" : level === "h3" ? "h3" : level === "h4" ? "h4" : "h2";
+    return (
+      <HeadingTag
+        style={{ fontFamily: theme.fonts.heading, ...cssStyle }}
+        className={cn(studioClass, inlineEditing && "outline-2 outline-amber-500")}
+        contentEditable={inlineEditing}
+        suppressContentEditableWarning
+        onBlur={(e) => {
+          if (!inlineEditing) return;
+          setInlineEditing(false);
+          editor?.onCommitInlineText(
+            node.id,
+            region,
+            e.currentTarget.textContent ?? "",
+          );
+        }}
+        onKeyDown={(e) => {
+          if (!inlineEditing) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === "Escape") {
+            e.currentTarget.textContent = text;
+            setInlineEditing(false);
+          }
+        }}
+        {...studioAttrs}
+      >
+        {text}
+      </HeadingTag>
+    );
+  }
+
+  if (node.type === "text") {
+    const text = String(node.props.text ?? "");
+    return (
+      <p
+        style={cssStyle}
+        className={cn(studioClass, inlineEditing && "outline-2 outline-amber-500")}
+        contentEditable={inlineEditing}
+        suppressContentEditableWarning
+        onBlur={(e) => {
+          if (!inlineEditing) return;
+          setInlineEditing(false);
+          editor?.onCommitInlineText(
+            node.id,
+            region,
+            e.currentTarget.textContent ?? "",
+          );
+        }}
+        onKeyDown={(e) => {
+          if (!inlineEditing) return;
+          if (e.key === "Escape") {
+            e.currentTarget.textContent = text;
+            setInlineEditing(false);
+          }
+        }}
+        {...studioAttrs}
+      >
+        {text}
+      </p>
+    );
+  }
+
+  if (node.type === "badge") {
+    const text = String(node.props.text ?? "");
+    return (
+      <span
+        style={{ fontFamily: theme.fonts.mono, ...cssStyle }}
+        className={cn(
+          "inline-flex items-center",
+          studioClass,
+          inlineEditing && "outline-2 outline-amber-500",
+        )}
+        contentEditable={inlineEditing}
+        suppressContentEditableWarning
+        onBlur={(e) => {
+          if (!inlineEditing) return;
+          setInlineEditing(false);
+          editor?.onCommitInlineText(
+            node.id,
+            region,
+            e.currentTarget.textContent ?? "",
+          );
+        }}
+        onKeyDown={(e) => {
+          if (!inlineEditing) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === "Escape") {
+            e.currentTarget.textContent = text;
+            setInlineEditing(false);
+          }
+        }}
+        {...studioAttrs}
+      >
+        {text}
+      </span>
+    );
+  }
+
+  if (node.type === "button") {
+    const label = String(node.props.label ?? "Button");
+    const href = String(node.props.href ?? "/products");
+    const variant = String(node.props.variant ?? "primary");
+    const btnStyles: CSSProperties =
+      variant === "outline"
+        ? {
+            backgroundColor: "transparent",
+            color: theme.colors.text,
+            border: `1px solid ${theme.colors.border}`,
+          }
+        : variant === "secondary"
+          ? {
+              backgroundColor: theme.colors.surface,
+              color: theme.colors.text,
+            }
+          : {
+              backgroundColor: theme.colors.primary,
+              color: "#FFFFFF",
+            };
+
+    return (
+      <button
+        type="button"
+        style={{
+          borderRadius: theme.radius,
+          ...btnStyles,
+          ...cssStyle,
+        }}
+        className={cn(
+          "inline-flex items-center justify-center px-5 py-2.5 text-sm font-semibold tracking-tight transition-all hover:opacity-90",
+          studioClass,
+        )}
+        {...(editor
+          ? {
+              "data-studio-node-id": node.id,
+              "data-studio-region": region,
+              "data-studio-name": node.name,
+              draggable: !isRoot && !inlineEditing,
+              onMouseEnter: studioAttrs.onMouseEnter,
+              onMouseLeave: studioAttrs.onMouseLeave,
+              onDragStart: studioAttrs.onDragStart,
+              onDragOver: studioAttrs.onDragOver,
+              onDrop: studioAttrs.onDrop,
+              onDragEnd: studioAttrs.onDragEnd,
+            }
+          : {})}
+        onClick={(e) => {
+          if (editor) {
+            e.stopPropagation();
+            editor.onSelectNode(node.id, region);
+            return;
+          }
+          if (adapter.mode !== "studio" && href) {
+            adapter.onNavigate(href);
+          }
+        }}
+        onDoubleClick={(e) => {
+          if (!editor) return;
+          e.stopPropagation();
+          setInlineEditing(true);
+        }}
+      >
+        {inlineEditing ? (
+          <span
+            contentEditable
+            suppressContentEditableWarning
+            onBlur={(e) => {
+              setInlineEditing(false);
+              editor?.onCommitInlineText(
+                node.id,
+                region,
+                e.currentTarget.textContent ?? "",
+              );
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                e.currentTarget.blur();
+              } else if (e.key === "Escape") {
+                e.currentTarget.textContent = label;
+                setInlineEditing(false);
+              }
+            }}
+            className="outline-none"
+          >
+            {label}
+          </span>
+        ) : (
+          label
+        )}
+      </button>
+    );
+  }
+
+  if (node.type === "image") {
+    const src = String(node.props.src ?? "");
+    const alt = String(node.props.alt ?? "");
+    return (
+      <div
+        style={{
+          borderRadius: theme.radius,
+          ...cssStyle,
+        }}
+        className={cn("overflow-hidden bg-zinc-100", studioClass)}
+        {...studioAttrs}
+      >
+        {src ? (
+          <img
+            src={src}
+            alt={alt}
+            loading="lazy"
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-full min-h-[160px] items-center justify-center text-xs text-zinc-400">
+            No image URL
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (node.type === "divider") {
+    return (
+      <div className={cn("py-2 w-full", studioClass)} {...studioAttrs}>
+        <hr
+          style={{
+            borderColor: resolved.borderColor ?? theme.colors.border,
+            borderTopWidth: resolved.borderWidth ?? "1px",
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (node.type === "spacer") {
+    return (
+      <div
+        style={{ height: resolved.height ?? "40px", ...cssStyle }}
+        className={cn(
+          "w-full",
+          editor && "border border-dashed border-zinc-200/70",
+          studioClass,
+        )}
+        {...studioAttrs}
+      />
+    );
+  }
+
+  // Commerce & Global Widgets
+  return (
+    <div style={cssStyle} className={cn("w-full", studioClass)} {...studioAttrs}>
+      <CommerceWidgetRenderer node={node} />
+    </div>
+  );
+}
+
+// ============================================================================
+// COMMERCE WIDGETS
+// ============================================================================
+
+function CommerceWidgetRenderer({ node }: { node: CanvasNode }) {
+  switch (node.type) {
+    case "navbar":
+      return <NavbarWidget node={node} />;
+    case "footer":
+      return <FooterWidget node={node} />;
     case "product_grid":
-      return (
-        <ProductGridRenderer
-          component={component}
-          theme={theme}
-          products={products}
-        />
-      );
+      return <ProductGridWidget node={node} />;
     case "product_carousel":
-      return (
-        <ProductCarouselRenderer
-          component={component}
-          theme={theme}
-          products={products}
-        />
-      );
-    case "image_gallery":
-      return <ImageGalleryRenderer component={component} theme={theme} />;
-    case "testimonials":
-      return <TestimonialsRenderer component={component} theme={theme} />;
-    case "newsletter":
-      return <NewsletterRenderer component={component} theme={theme} />;
-    case "spacer":
-      return <SpacerRenderer component={component} />;
-    case "products_header":
-      return (
-        <ProductsHeaderRenderer
-          component={component}
-          theme={theme}
-          productCount={products.length}
-        />
-      );
-    case "products_filter_bar":
-      return <ProductsFilterBarRenderer component={component} />;
-    case "product_images":
-      return (
-        <ProductImagesRenderer
-          component={component}
-          theme={theme}
-          product={currentProduct}
-        />
-      );
-    case "product_info":
-      return (
-        <ProductInfoRenderer
-          component={component}
-          theme={theme}
-          product={currentProduct}
-        />
-      );
+      return <ProductCarouselWidget node={node} />;
+    case "product_filters":
+      return <ProductFiltersWidget node={node} />;
+    case "product_gallery":
+      return <ProductGalleryWidget node={node} />;
+    case "product_buy_box":
+      return <ProductBuyBoxWidget node={node} />;
     case "product_tabs":
-      return (
-        <ProductTabsRenderer component={component} product={currentProduct} />
-      );
+      return <ProductTabsWidget node={node} />;
     case "related_products":
-      return (
-        <RelatedProductsRenderer
-          component={component}
-          theme={theme}
-          products={products}
-          currentProductId={currentProduct?.product_id}
-        />
-      );
+      return <RelatedProductsWidget node={node} />;
+    case "newsletter":
+      return <NewsletterWidget node={node} />;
     default:
       return null;
   }
 }
 
-function AnnouncementBarRenderer({
-  component,
-}: {
-  component: Extract<PageComponent, { type: "announcement_bar" }>;
-}) {
-  const { data } = component;
-  const [dismissed, setDismissed] = useState(false);
+function NavbarWidget({ node }: { node: CanvasNode }) {
+  const { adapter, theme, design, breakpoint } = useRuntime();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const isMobile = breakpoint === "mobile";
 
-  if (dismissed) return null;
+  const brandName = String(node.props.brandName ?? design.storefrontName ?? "Store");
+  const sticky = Boolean(node.props.sticky ?? true);
+  const showCart = Boolean(node.props.showCart ?? true);
+  const showAccount = Boolean(node.props.showAccount ?? true);
+  const links = Array.isArray(node.props.links)
+    ? (node.props.links as Array<{ label: string; href: string }>)
+    : [];
+
+  const go = (href: string) => {
+    setMobileOpen(false);
+    if (adapter.mode === "studio") return;
+    adapter.onNavigate(href);
+  };
 
   return (
-    <div
-      className="relative flex items-center justify-center px-4 py-2 text-xs sm:text-sm font-medium"
+    <header
+      className={cn(
+        "w-full border-b backdrop-blur-md",
+        isMobile ? "px-4 py-2.5" : "px-6 py-3.5",
+        sticky && adapter.mode !== "studio" && "sticky top-0 z-40",
+      )}
       style={{
-        backgroundColor: data.backgroundColor || "#111827",
-        color: data.textColor || "#ffffff",
+        borderColor: theme.colors.border,
       }}
     >
-      <div className="flex flex-wrap items-center justify-center gap-2 text-center">
-        <span>{data.text}</span>
-        {data.linkText && data.linkUrl && (
-          <a
-            href={data.linkUrl}
-            className="underline underline-offset-4 font-semibold hover:opacity-80"
-          >
-            {data.linkText}
-          </a>
-        )}
-      </div>
-      {data.dismissible && (
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
         <button
           type="button"
-          aria-label="Dismiss announcement"
-          onClick={() => setDismissed(true)}
-          className="absolute right-3 top-1/2 -translate-y-1/2 opacity-75 hover:opacity-100"
+          onClick={() => go("/")}
+          className={cn(
+            "font-bold tracking-tight truncate",
+            isMobile ? "text-base" : "text-lg",
+          )}
+          style={{ fontFamily: theme.fonts.heading }}
         >
-          <X className="h-3.5 w-3.5" />
+          {brandName}
         </button>
+
+        {!isMobile && (
+          <nav className="flex items-center gap-7">
+            {links.map((link, idx) => (
+              <button
+                key={`${link.href}-${idx}`}
+                type="button"
+                onClick={() => go(link.href)}
+                className="text-sm font-medium opacity-75 hover:opacity-100 transition-opacity"
+              >
+                {link.label}
+              </button>
+            ))}
+          </nav>
+        )}
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {showAccount && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Account"
+              onClick={() => {
+                if (adapter.mode !== "studio") adapter.onOpenAccount?.();
+              }}
+              className="h-9 w-9"
+            >
+              <User className="h-4 w-4" />
+            </Button>
+          )}
+          {showCart && (
+            <button
+              type="button"
+              aria-label="Open cart"
+              onClick={() => {
+                if (adapter.mode !== "studio") adapter.onOpenCart?.();
+              }}
+              className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2 py-1.5 transition-opacity hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1"
+            >
+              <ShoppingBag className="h-5 w-5" />
+              <span
+                style={{
+                  backgroundColor: theme.colors.accent,
+                  color: "#ffffff",
+                }}
+                className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 tabular-nums text-[10px] font-semibold leading-none"
+              >
+                {adapter.cartCount ?? 0}
+              </span>
+            </button>
+          )}
+          {isMobile && links.length > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Toggle menu"
+              onClick={() => setMobileOpen((v) => !v)}
+              className="h-9 w-9"
+            >
+              {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {isMobile && mobileOpen && (
+        <div
+          className="mt-2.5 border-t pt-2.5 flex flex-col gap-1"
+          style={{ borderColor: theme.colors.border }}
+        >
+          {links.map((link, idx) => (
+            <button
+              key={`${link.href}-mob-${idx}`}
+              type="button"
+              onClick={() => go(link.href)}
+              className="py-2 text-left text-sm font-medium active:opacity-70"
+            >
+              {link.label}
+            </button>
+          ))}
+        </div>
       )}
-    </div>
+    </header>
   );
 }
 
-function HeroRenderer({
-  component,
-  theme,
-}: {
-  component: Extract<PageComponent, { type: "hero" }>;
-  theme: ThemeConfig;
-}) {
-  const { data } = component;
-  const heightMap = {
-    small: "300px",
-    medium: "500px",
-    large: "700px",
-    full: "100vh",
-  };
-  const br = getBorderRadius(theme.borderRadius);
+function FooterWidget({ node }: { node: CanvasNode }) {
+  const { adapter, theme, design, breakpoint } = useRuntime();
+  const isMobile = breakpoint === "mobile";
+  const isTablet = breakpoint === "tablet";
+  const brandName = String(node.props.brandName ?? design.storefrontName ?? "Store");
+  const tagline = String(node.props.tagline ?? "");
+  const copyright = String(node.props.copyright ?? "");
+  const columns = Array.isArray(node.props.columns)
+    ? (node.props.columns as Array<{
+        title: string;
+        links: Array<{ label: string; href: string }>;
+      }>)
+    : [];
 
   return (
-    <div
-      className="relative flex items-center justify-center"
-      style={{
-        height: heightMap[data.height],
-        backgroundColor: data.backgroundColor,
-        backgroundImage: data.backgroundImage
-          ? `url(${data.backgroundImage})`
-          : undefined,
-        backgroundSize: "cover",
-        backgroundPosition: "center",
-      }}
+    <footer
+      className={cn("w-full border-t", isMobile ? "px-4 py-8" : "px-6 py-12")}
+      style={{ borderColor: theme.colors.border }}
     >
-      {data.overlay?.enabled && (
+      <div className="mx-auto max-w-7xl space-y-8">
         <div
-          className="absolute inset-0"
+          className={cn(
+            "grid",
+            isMobile
+              ? "grid-cols-1 gap-6"
+              : isTablet
+                ? "grid-cols-2 gap-8"
+                : "grid-cols-4 gap-8",
+          )}
+        >
+          <div className={cn("space-y-2", !isMobile && !isTablet && "col-span-2")}>
+            <div
+              className="text-lg font-bold tracking-tight"
+              style={{ fontFamily: theme.fonts.heading }}
+            >
+              {brandName}
+            </div>
+            {tagline && (
+              <p
+                className="text-sm max-w-sm"
+                style={{ color: theme.colors.textMuted }}
+              >
+                {tagline}
+              </p>
+            )}
+          </div>
+
+          {columns.map((col, idx) => (
+            <div key={idx} className="space-y-2.5">
+              <div className="text-xs font-semibold uppercase tracking-wider opacity-70">
+                {col.title}
+              </div>
+              <ul className="space-y-2 text-sm">
+                {col.links.map((link, lIdx) => (
+                  <li key={lIdx}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (adapter.mode !== "studio") {
+                          adapter.onNavigate(link.href);
+                        }
+                      }}
+                      className="opacity-75 hover:opacity-100 transition-opacity"
+                    >
+                      {link.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+
+        <div
+          className={cn(
+            "border-t pt-5 flex items-center justify-between gap-2 text-xs",
+            isMobile ? "flex-col text-center" : "flex-row",
+          )}
           style={{
-            backgroundColor: data.overlay.color,
-            opacity: data.overlay.opacity / 100,
+            borderColor: theme.colors.border,
+            color: theme.colors.textMuted,
           }}
-        />
-      )}
-      <div
-        className="relative z-10 px-8 max-w-4xl mx-auto"
-        style={{
-          color: data.textColor,
-          textAlign: data.textAlign,
-          fontFamily: theme.fonts.heading,
-        }}
-      >
-        <h1 className="text-4xl sm:text-5xl md:text-6xl font-bold mb-4">
-          {data.title}
-        </h1>
-        {data.subtitle && (
-          <p className="text-lg sm:text-xl md:text-2xl mb-8 opacity-90">
-            {data.subtitle}
-          </p>
-        )}
-        {data.cta?.enabled && (
-          <a
-            href={data.cta.url}
-            className="inline-block px-8 py-3.5 font-medium text-base sm:text-lg transition-all hover:scale-105"
-            style={{
-              backgroundColor: theme.colors.primary,
-              color: "#ffffff",
-              borderRadius: br,
-            }}
-          >
-            {data.cta.text}
-          </a>
-        )}
+        >
+          <span>{copyright}</span>
+          <span>Powered by Ọjà</span>
+        </div>
       </div>
-    </div>
+    </footer>
   );
 }
 
-function BannerRenderer({
-  component,
-}: {
-  component: Extract<PageComponent, { type: "banner" }>;
-}) {
-  const { data } = component;
-  const heightMap = { small: "300px", medium: "500px", large: "700px" };
-  if (data.images.length === 0) {
+function ProductGridWidget({ node }: { node: CanvasNode }) {
+  const { products, breakpoint, theme } = useRuntime();
+  const columns = Number(node.props.columns ?? 4);
+  const limit = Number(node.props.limit ?? 8);
+  const showPrice = node.props.showPrice !== false;
+  const showVariantCount = node.props.showVariantCount !== false;
+  const cardStyle = (node.props.cardStyle as "minimal" | "bordered" | "shadow") ?? "bordered";
+
+  const [pageIdx, setPageIdx] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(products.length / limit));
+  const visible = products.slice((pageIdx - 1) * limit, pageIdx * limit);
+
+  const isMobile = breakpoint === "mobile";
+  const effectiveCols =
+    breakpoint === "mobile"
+      ? Math.min(2, columns)
+      : breakpoint === "tablet"
+        ? Math.min(2, columns)
+        : columns;
+
+  if (visible.length === 0) {
     return (
       <div
-        className="bg-gray-200 flex items-center justify-center"
-        style={{ height: heightMap[data.height] }}
+        className="rounded-xl border border-dashed py-14 text-center"
+        style={{ borderColor: theme.colors.border }}
       >
-        <p className="text-gray-500">No banner images</p>
+        <Package className="mx-auto mb-3 h-10 w-10 opacity-30" />
+        <p className="text-sm font-medium opacity-70">
+          No visible products match the current filters
+        </p>
       </div>
     );
   }
-  const img = data.images[0];
-  return (
-    <div className="relative" style={{ height: heightMap[data.height] }}>
-      {img.link ? (
-        <a href={img.link}>
-          <img
-            src={img.url}
-            alt={img.alt ?? "Banner"}
-            loading="lazy"
-            className="w-full h-full object-cover"
-          />
-        </a>
-      ) : (
-        <img
-          src={img.url}
-          alt={img.alt ?? "Banner"}
-          loading="lazy"
-          className="w-full h-full object-cover"
-        />
-      )}
-    </div>
-  );
-}
 
-function TextRenderer({
-  component,
-  theme,
-}: {
-  component: Extract<PageComponent, { type: "text" }>;
-  theme: ThemeConfig;
-}) {
-  const { data } = component;
-  const maxWidthMap = {
-    full: "100%",
-    narrow: "640px",
-    medium: "768px",
-    wide: "1024px",
-  };
-  const paddingMap = {
-    none: "0",
-    small: "1rem",
-    medium: "2rem",
-    large: "3rem",
-  };
-  const br = getBorderRadius(theme.borderRadius);
   return (
-    <div
-      style={{
-        backgroundColor: data.backgroundColor ?? "transparent",
-        padding: paddingMap[data.padding],
-        borderRadius: data.backgroundColor ? br : undefined,
-      }}
-    >
+    <div className="space-y-5">
       <div
-        className="mx-auto prose prose-lg"
+        className={cn("grid", isMobile ? "gap-3" : "gap-5")}
         style={{
-          maxWidth: maxWidthMap[data.maxWidth],
-          textAlign: data.textAlign,
-        }}
-        dangerouslySetInnerHTML={{ __html: data.content }}
-      />
-    </div>
-  );
-}
-
-function ImageGalleryRenderer({
-  component,
-  theme,
-}: {
-  component: Extract<PageComponent, { type: "image_gallery" }>;
-  theme: ThemeConfig;
-}) {
-  const { data } = component;
-  const gapMap = { small: "0.5rem", medium: "1rem", large: "2rem" };
-  const br = getBorderRadius(theme.borderRadius);
-  if (data.images.length === 0)
-    return (
-      <div className="px-4 md:px-8 py-8 text-center text-gray-500">
-        <p>No gallery images</p>
-      </div>
-    );
-  return (
-    <div className="px-4 md:px-8 py-8 max-w-7xl mx-auto">
-      <div
-        className="grid"
-        style={{
-          gridTemplateColumns: `repeat(${data.columns}, 1fr)`,
-          gap: gapMap[data.gap],
+          gridTemplateColumns: `repeat(${effectiveCols}, minmax(0, 1fr))`,
         }}
       >
-        {data.images.map((img, i) => (
-          <div key={i} className="overflow-hidden" style={{ borderRadius: br }}>
-            <img
-              src={img.url}
-              alt={img.alt ?? `Gallery ${i + 1}`}
-              loading="lazy"
-              className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-            />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function TestimonialsRenderer({
-  component,
-  theme,
-}: {
-  component: Extract<PageComponent, { type: "testimonials" }>;
-  theme: ThemeConfig;
-}) {
-  const { data } = component;
-  const br = getBorderRadius(theme.borderRadius);
-  const colClass =
-    data.columns === 2
-      ? "grid-cols-1 md:grid-cols-2"
-      : "grid-cols-1 md:grid-cols-3";
-
-  return (
-    <section className="px-4 md:px-8 py-10 md:py-14 max-w-7xl mx-auto">
-      {data.title && (
-        <h2
-          className="text-xl md:text-3xl font-bold mb-6 md:mb-8 text-center"
-          style={{ color: theme.colors.text, fontFamily: theme.fonts.heading }}
-        >
-          {data.title}
-        </h2>
-      )}
-      <div className={cn("grid gap-5", colClass)}>
-        {data.items.map((item, i) => (
-          <div
-            key={i}
-            className="flex flex-col justify-between border border-gray-200/80 bg-white p-6 shadow-xs"
-            style={{ borderRadius: br }}
-          >
-            <div>
-              <div className="flex gap-1 mb-3">
-                {Array.from({ length: item.rating ?? 5 }).map((_, starIdx) => (
-                  <Star
-                    key={starIdx}
-                    className="h-4 w-4 fill-amber-400 text-amber-400"
-                  />
-                ))}
-              </div>
-              <p
-                className="text-sm md:text-base leading-relaxed"
-                style={{ color: theme.colors.text }}
-              >
-                &ldquo;{item.quote}&rdquo;
-              </p>
-            </div>
-            <div className="mt-4 pt-3 border-t border-gray-100">
-              <div
-                className="text-sm font-semibold"
-                style={{ color: theme.colors.text }}
-              >
-                {item.author}
-              </div>
-              {item.role && (
-                <div
-                  className="text-xs"
-                  style={{ color: theme.colors.textSecondary }}
-                >
-                  {item.role}
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function NewsletterRenderer({
-  component,
-  theme,
-}: {
-  component: Extract<PageComponent, { type: "newsletter" }>;
-  theme: ThemeConfig;
-}) {
-  const { data } = component;
-  const [email, setEmail] = useState("");
-  const br = getBorderRadius(theme.borderRadius);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim()) return;
-    toast.success("Thanks for subscribing!");
-    setEmail("");
-  };
-
-  return (
-    <section
-      className="px-4 md:px-8 py-12 border-y border-gray-200/70"
-      style={{
-        backgroundColor: data.backgroundColor || theme.colors.accent || "#f9fafb",
-      }}
-    >
-      <div className="max-w-xl mx-auto text-center space-y-3">
-        <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-xs">
-          <Mail className="h-5 w-5" style={{ color: theme.colors.primary }} />
-        </div>
-        <h2
-          className="text-xl md:text-2xl font-bold"
-          style={{ color: theme.colors.text, fontFamily: theme.fonts.heading }}
-        >
-          {data.title}
-        </h2>
-        {data.subtitle && (
-          <p className="text-sm" style={{ color: theme.colors.textSecondary }}>
-            {data.subtitle}
-          </p>
-        )}
-        <form
-          onSubmit={handleSubmit}
-          className="mt-4 flex flex-col sm:flex-row gap-2 max-w-md mx-auto"
-        >
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder={data.placeholder || "you@example.com"}
-            className="flex-1 h-11 px-3.5 bg-white border border-gray-300 text-sm focus:outline-none"
-            style={{ borderRadius: br }}
-          />
-          <button
-            type="submit"
-            className="h-11 px-5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            style={{ backgroundColor: theme.colors.primary, borderRadius: br }}
-          >
-            {data.buttonText || "Subscribe"}
-          </button>
-        </form>
-      </div>
-    </section>
-  );
-}
-
-function SpacerRenderer({
-  component,
-}: {
-  component: Extract<PageComponent, { type: "spacer" }>;
-}) {
-  const heightMap = {
-    small: "1rem",
-    medium: "2rem",
-    large: "4rem",
-    xlarge: "6rem",
-  };
-  return <div style={{ height: heightMap[component.data.height] }} />;
-}
-
-function ProductGridRenderer({
-  component,
-  theme,
-  products,
-}: {
-  component: Extract<PageComponent, { type: "product_grid" }>;
-  theme: ThemeConfig;
-  products: StorefrontProductLike[];
-}) {
-  const { data } = component;
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = data.limit;
-
-  const totalPages = Math.ceil(products.length / itemsPerPage);
-  const paginatedProducts = products.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage,
-  );
-
-  const spacing = {
-    compact: "gap-3 md:gap-4",
-    normal: "gap-4 md:gap-6",
-    relaxed: "gap-6 md:gap-8",
-  }[data.spacing];
-  const br = getBorderRadius(theme.borderRadius);
-
-  const getColumnClass = (columns: number) => {
-    if (columns <= 3) return "grid-cols-1 sm:grid-cols-2 md:grid-cols-3";
-    if (columns === 4) return "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4";
-    if (columns === 5) return "grid-cols-1 sm:grid-cols-2 lg:grid-cols-5";
-    return "grid-cols-1 sm:grid-cols-2 lg:grid-cols-6";
-  };
-
-  return (
-    <div className="px-4 md:px-8 py-8 md:py-12 w-full max-w-7xl mx-auto">
-      {data.title && (
-        <h2
-          className="text-xl md:text-3xl font-bold mb-4 md:mb-8"
-          style={{ color: theme.colors.text, fontFamily: theme.fonts.heading }}
-        >
-          {data.title}
-        </h2>
-      )}
-
-      {paginatedProducts.length === 0 ? (
-        <div className="text-center py-12 text-gray-500">
-          <Package className="h-12 md:h-16 w-12 md:w-16 mx-auto mb-3 md:mb-4 text-gray-300" />
-          <p className="text-sm md:text-base">
-            No products match the current filters
-          </p>
-        </div>
-      ) : (
-        <>
-          <div className={`grid ${spacing} ${getColumnClass(data.columns)}`}>
-            {paginatedProducts.map((product, i) => (
-              <motion.div
-                key={product.product_id}
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  delay: i * 0.04,
-                  type: "spring",
-                  damping: 25,
-                  stiffness: 300,
-                }}
-              >
-                <ProductCard
-                  product={product}
-                  showPrice={data.showPrice}
-                  showSku={data.showSku}
-                  cardStyle={data.cardStyle}
-                  theme={theme}
-                  borderRadius={br}
-                />
-              </motion.div>
-            ))}
-          </div>
-
-          {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-2 mt-6 md:mt-8">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <span className="text-xs md:text-sm text-gray-600">
-                Page {currentPage} of {totalPages}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setCurrentPage((p) => Math.min(totalPages, p + 1))
-                }
-                disabled={currentPage === totalPages}
-              >
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
-          )}
-
-          <div className="text-center mt-4 md:mt-6 text-xs md:text-sm text-gray-500">
-            Showing {paginatedProducts.length} of {products.length} products
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function ProductCarouselRenderer({
-  component,
-  theme,
-  products,
-}: {
-  component: Extract<PageComponent, { type: "product_carousel" }>;
-  theme: ThemeConfig;
-  products: StorefrontProductLike[];
-}) {
-  const { data } = component;
-  const br = getBorderRadius(theme.borderRadius);
-  const visibleProducts = products.slice(0, data.limit);
-
-  return (
-    <div className="px-4 md:px-8 py-8 md:py-12 w-full max-w-7xl mx-auto">
-      {data.title && (
-        <h2
-          className="text-xl md:text-3xl font-bold mb-4 md:mb-8"
-          style={{ color: theme.colors.text, fontFamily: theme.fonts.heading }}
-        >
-          {data.title}
-        </h2>
-      )}
-
-      <div className="flex gap-3 md:gap-5 overflow-x-auto pb-4 md:pb-6 snap-x snap-mandatory">
-        {visibleProducts.map((product) => (
-          <div
+        {visible.map((product, i) => (
+          <motion.div
             key={product.product_id}
-            className="shrink-0 w-[70%] sm:w-[45%] md:w-[32%] lg:w-[24%] snap-start"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.03, duration: 0.25 }}
           >
             <ProductCard
               product={product}
-              showPrice={data.showPrice}
-              showSku={data.showSku}
-              cardStyle="shadow"
-              theme={theme}
-              borderRadius={br}
+              showPrice={showPrice}
+              showVariantCount={showVariantCount}
+              cardStyle={cardStyle}
             />
-          </div>
+          </motion.div>
         ))}
       </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pageIdx === 1}
+            onClick={() => setPageIdx((p) => Math.max(1, p - 1))}
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <span className="text-xs font-medium tabular-nums opacity-70">
+            Page {pageIdx} of {totalPages}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pageIdx === totalPages}
+            onClick={() => setPageIdx((p) => Math.min(totalPages, p + 1))}
+          >
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
-function RelatedProductsRenderer({
-  component,
-  theme,
-  products,
-  currentProductId,
-}: {
-  component: Extract<PageComponent, { type: "related_products" }>;
-  theme: ThemeConfig;
-  products: StorefrontProductLike[];
-  currentProductId?: string;
-}) {
-  const { data } = component;
-  const br = getBorderRadius(theme.borderRadius);
-  const visibleProducts = products
-    .filter((p) => p.product_id !== currentProductId)
-    .slice(0, data.limit);
-
-  const getColumnClass = (columns: number) => {
-    if (columns <= 3) return "grid-cols-1 sm:grid-cols-2 md:grid-cols-3";
-    return "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4";
-  };
+function ProductCarouselWidget({ node }: { node: CanvasNode }) {
+  const { products, breakpoint } = useRuntime();
+  const limit = Number(node.props.limit ?? 8);
+  const showPrice = node.props.showPrice !== false;
+  const visible = products.slice(0, limit);
+  const cardWidthClass =
+    breakpoint === "mobile"
+      ? "w-[76%]"
+      : breakpoint === "tablet"
+        ? "w-[44%]"
+        : "w-[24%]";
 
   return (
-    <div className="px-4 md:px-8 py-8 md:py-12 border-t w-full max-w-7xl mx-auto">
-      <h2
-        className="text-xl md:text-3xl font-bold mb-4 md:mb-8"
-        style={{ color: theme.colors.text, fontFamily: theme.fonts.heading }}
-      >
-        {data.title}
-      </h2>
-
-      <div className={`grid gap-4 md:gap-6 ${getColumnClass(data.columns)}`}>
-        {visibleProducts.map((product) => (
+    <div className="flex gap-3 overflow-x-auto pb-4 snap-x snap-mandatory">
+      {visible.map((product) => (
+        <div key={product.product_id} className={cn("shrink-0 snap-start", cardWidthClass)}>
           <ProductCard
-            key={product.product_id}
             product={product}
-            showPrice={true}
-            showSku={false}
-            cardStyle={data.cardStyle}
-            theme={theme}
-            borderRadius={br}
+            showPrice={showPrice}
+            showVariantCount
+            cardStyle="bordered"
           />
-        ))}
-      </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -973,223 +1612,228 @@ function RelatedProductsRenderer({
 function ProductCard({
   product,
   showPrice,
-  showSku,
+  showVariantCount,
   cardStyle,
-  theme,
-  borderRadius,
 }: {
   product: StorefrontProductLike;
   showPrice: boolean;
-  showSku: boolean;
+  showVariantCount: boolean;
   cardStyle: "minimal" | "bordered" | "shadow";
-  theme: ThemeConfig;
-  borderRadius: string;
 }) {
-  const adapter = useAdapter();
-
+  const { adapter, theme, breakpoint } = useRuntime();
+  const isMobile = breakpoint === "mobile";
   const hasVariants =
     product.product_type === "variable" &&
     Boolean(product.variants && product.variants.length > 0);
   const firstVariant = hasVariants ? product.variants![0] : null;
-
-  const displayPrice = hasVariants ? firstVariant?.price : product.base_price;
-  const variantPrices =
+  const prices =
     product.variants
-      ?.map((variant) => variant.price)
-      .filter((price): price is number => price != null) ?? [];
+      ?.map((v) => v.price)
+      .filter((p): p is number => p != null) ?? [];
+  const minP = prices.length > 0 ? Math.min(...prices) : null;
+  const maxP = prices.length > 0 ? Math.max(...prices) : null;
 
-  const minPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : null;
-  const maxPrice = variantPrices.length > 0 ? Math.max(...variantPrices) : null;
-
-  const displayImageUrl = hasVariants
+  const imgUrl = hasVariants
     ? firstVariant?.main_image_url ||
       firstVariant?.image_urls?.[0] ||
       product.main_image_url
     : product.main_image_url;
 
-  const handleClick = () => {
-    if (adapter.mode === "preview") return;
-    adapter.onNavigate(adapter.getProductPath(product.product_id));
-  };
-
   return (
-    <motion.div
-      onClick={handleClick}
-      whileHover={
-        adapter.mode === "storefront"
-          ? { y: -5, transition: { type: "spring", damping: 20, stiffness: 300 } }
-          : undefined
-      }
+    <div
+      onClick={() => {
+        if (adapter.mode === "studio" || adapter.mode === "preview") return;
+        adapter.onNavigate(adapter.getProductPath(product.product_id));
+      }}
       className={cn(
-        "group block overflow-hidden transition-shadow duration-200 bg-white",
-        adapter.mode === "storefront" && "cursor-pointer",
-        adapter.mode === "preview" && "cursor-default",
-        cardStyle === "bordered" && "border border-gray-200",
-        cardStyle === "shadow" && "shadow-md hover:shadow-xl",
+        "group flex flex-col overflow-hidden transition-all duration-200 bg-white",
+        adapter.mode === "storefront" && "cursor-pointer hover:-translate-y-1",
+        cardStyle === "bordered" && "border hover:shadow-sm",
+        cardStyle === "shadow" && "border shadow-sm hover:shadow-md",
       )}
-      style={{ borderRadius }}
+      style={{
+        borderRadius: theme.radius,
+        borderColor: theme.colors.border,
+      }}
     >
-      <div className="aspect-square relative bg-gray-50 overflow-hidden">
-        {displayImageUrl ? (
+      <div
+        className="relative aspect-square overflow-hidden"
+        style={{ backgroundColor: theme.colors.surface }}
+      >
+        {imgUrl ? (
           <img
-            src={displayImageUrl}
+            src={imgUrl}
             alt={product.product_name}
             loading="lazy"
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center">
-            <Package className="h-12 md:h-16 w-12 md:w-16 text-gray-300" />
+          <div className="flex h-full w-full items-center justify-center">
+            <Package className="h-12 w-12 opacity-20" />
           </div>
+        )}
+        {hasVariants && showVariantCount && (
+          <span className="absolute bottom-2 left-2 rounded-full bg-white/90 backdrop-blur-xs px-2 py-0.5 text-[10px] font-medium text-zinc-900 shadow-xs">
+            {product.variants!.length} options
+          </span>
         )}
       </div>
 
-      <div className="p-3 md:p-4">
+      <div
+        className={cn(
+          "flex flex-1 flex-col justify-between",
+          isMobile ? "p-2.5" : "p-4",
+        )}
+      >
         <h3
-          className="font-medium text-sm md:text-base lg:text-lg mb-1 md:mb-1.5 line-clamp-2"
-          style={{
-            color: theme.colors.text,
-            minHeight: "2.5rem",
-          }}
+          className={cn(
+            "font-medium leading-snug line-clamp-2",
+            isMobile ? "text-xs" : "text-sm",
+          )}
+          style={{ color: theme.colors.text }}
         >
           {product.product_name}
         </h3>
-
-        {showPrice && (minPrice != null || displayPrice != null) && (
+        {showPrice && (
           <p
-            className="font-bold text-base md:text-lg tabular-nums"
+            className={cn(
+              "mt-1.5 font-semibold tabular-nums",
+              isMobile ? "text-xs" : "text-sm",
+            )}
             style={{ color: theme.colors.primary }}
           >
-            {hasVariants && minPrice != null && maxPrice != null
-              ? minPrice === maxPrice
-                ? `₦${minPrice.toLocaleString()}`
-                : `₦${minPrice.toLocaleString()} - ₦${maxPrice.toLocaleString()}`
-              : `₦${(displayPrice ?? 0).toLocaleString()}`}
+            {hasVariants && minP != null && maxP != null
+              ? minP === maxP
+                ? `₦${minP.toLocaleString()}`
+                : `₦${minP.toLocaleString()} – ₦${maxP.toLocaleString()}`
+              : `₦${(product.base_price ?? 0).toLocaleString()}`}
           </p>
-        )}
-
-        {showSku && (product.sku || firstVariant?.sku) && (
-          <p className="text-xs text-gray-500 mt-1 hidden sm:block">
-            SKU: {product.sku || firstVariant?.sku}
-          </p>
-        )}
-
-        {hasVariants && (
-          <p className="text-xs text-gray-500 mt-1 italic">
-            {product.variants!.length} variant
-            {product.variants!.length !== 1 ? "s" : ""}
-          </p>
-        )}
-      </div>
-    </motion.div>
-  );
-}
-
-function ProductsHeaderRenderer({
-  component,
-  theme,
-  productCount,
-}: {
-  component: Extract<PageComponent, { type: "products_header" }>;
-  theme: ThemeConfig;
-  productCount: number;
-}) {
-  const { data } = component;
-  const { filters, updateFilters } = useFilters();
-
-  return (
-    <div className="px-4 md:px-8 py-4 md:py-6 w-full max-w-7xl mx-auto">
-      <h1
-        className="text-2xl md:text-4xl font-bold mb-1"
-        style={{ color: theme.colors.text, fontFamily: theme.fonts.heading }}
-      >
-        {data.title}
-      </h1>
-      {data.subtitle && (
-        <p className="text-sm md:text-lg text-gray-500 mb-3 md:mb-4">
-          {data.subtitle}
-        </p>
-      )}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mt-3 md:mt-4">
-        {data.showResultCount && (
-          <span className="text-xs md:text-sm text-gray-500">
-            Showing {productCount} product{productCount !== 1 ? "s" : ""}
-          </span>
-        )}
-        {data.showSortDropdown && (
-          <Select
-            value={filters.sortOrder}
-            onValueChange={(value) => updateFilters({ sortOrder: value })}
-          >
-            <SelectTrigger className="w-full sm:w-50">
-              <span className="flex items-center gap-2 min-w-0">
-                <SlidersHorizontal className="h-3 md:h-4 w-3 md:w-4 shrink-0" />
-                <SelectValue />
-              </span>
-            </SelectTrigger>
-            <SelectContent className="bg-white">
-              <SelectItem value="newest_first">Newest First</SelectItem>
-              <SelectItem value="oldest_first">Oldest First</SelectItem>
-              <SelectItem value="price_low_high">Price: Low to High</SelectItem>
-              <SelectItem value="price_high_low">Price: High to Low</SelectItem>
-              <SelectItem value="name_a_z">Name: A-Z</SelectItem>
-              <SelectItem value="name_z_a">Name: Z-A</SelectItem>
-            </SelectContent>
-          </Select>
         )}
       </div>
     </div>
   );
 }
 
-function ProductsFilterBarRenderer({
-  component,
-}: {
-  component: Extract<PageComponent, { type: "products_filter_bar" }>;
-}) {
-  const { data } = component;
+function ProductFiltersWidget({ node }: { node: CanvasNode }) {
   const { filters, updateFilters, priceMin, priceMax } = useFilters();
+  const { theme, breakpoint } = useRuntime();
+  const isMobile = breakpoint === "mobile";
+  const showSearch = node.props.showSearch !== false;
+  const showPriceFilter = node.props.showPriceFilter !== false;
+  const showTypeFilter = node.props.showTypeFilter !== false;
+  const showSort = node.props.showSort !== false;
+
+  const isPriceFiltered =
+    filters.priceRange[0] > priceMin || filters.priceRange[1] < priceMax;
+  const priceStep = priceMax > 50000 ? 1000 : priceMax > 5000 ? 500 : 100;
 
   return (
     <div
-      className={`w-full border-y bg-gray-50 ${
-        data.sticky ? "sticky top-0 z-10" : ""
-      }`}
+      className={cn(
+        "flex",
+        isMobile
+          ? "flex-col gap-3"
+          : "flex-row flex-wrap items-center justify-between gap-3",
+      )}
     >
-      <div
-        className={`px-4 md:px-8 py-3 md:py-4 w-full max-w-7xl mx-auto flex ${
-          data.filterPosition === "side"
-            ? "flex-col gap-3 md:gap-4"
-            : "flex-col sm:flex-row flex-wrap gap-3 md:gap-4 items-start"
-        }`}
-      >
-        <span className="text-xs md:text-sm font-medium text-gray-700">
-          Filters:
-        </span>
+      {showSearch && (
+        <Input
+          value={filters.search}
+          onChange={(e) => updateFilters({ search: e.target.value })}
+          placeholder="Search products or SKU..."
+          className={cn("bg-white", isMobile ? "w-full" : "w-56")}
+        />
+      )}
 
-        {data.showPriceFilter && (
-          <div className="flex-1 min-w-50 w-full sm:w-auto">
-            <Label className="text-xs font-medium mb-2 block">Price Range</Label>
-            <div className="space-y-2">
-              <Slider
-                value={filters.priceRange}
-                onValueChange={(value) =>
-                  updateFilters({ priceRange: value as [number, number] })
-                }
-                min={priceMin}
-                max={priceMax}
-                step={500}
-                minStepsBetweenThumbs={1}
-                className="w-full **:[[role=slider]]:bg-blue-500 **:[[role=slider]]:border-2 **:[[role=slider]]:border-white **:[[role=slider]]:shadow-md"
-              />
-              <div className="flex justify-between text-xs text-gray-600 tabular-nums">
-                <span>₦{filters.priceRange[0].toLocaleString()}</span>
-                <span>₦{filters.priceRange[1].toLocaleString()}</span>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+      {showTypeFilter && (
+        <div
+          className={cn(
+            "inline-flex rounded-lg border bg-white p-0.5",
+            isMobile && "w-full",
+          )}
+        >
+          {(["all", "simple", "variable"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => updateFilters({ productType: t })}
+              className={cn(
+                "rounded-md px-2.5 py-1.5 text-xs font-medium capitalize transition-colors",
+                isMobile && "flex-1 text-center",
+                filters.productType === t
+                  ? "bg-zinc-900 text-white"
+                  : "text-zinc-500 hover:text-zinc-900",
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {showPriceFilter && (
+        <div
+          className={cn(
+            "flex items-center gap-3",
+            isMobile ? "w-full" : "flex-1 min-w-[200px] max-w-xs",
+          )}
+        >
+          <span className="text-xs font-medium text-zinc-500 shrink-0">
+            Price
+          </span>
+          <Slider
+            className="flex-1 py-0"
+            value={filters.priceRange}
+            onValueChange={(v) =>
+              updateFilters({ priceRange: v as [number, number] })
+            }
+            min={priceMin}
+            max={priceMax}
+            step={priceStep}
+            minStepsBetweenThumbs={1}
+            accentColor={theme.colors.primary}
+            formatTooltip={(v) => `₦${v.toLocaleString()}`}
+          />
+          <button
+            type="button"
+            onClick={() => updateFilters({ priceRange: [priceMin, priceMax] })}
+            title="Reset price filter"
+            aria-label="Reset price filter"
+            className={cn(
+              "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900",
+              !isPriceFiltered && "invisible pointer-events-none",
+            )}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {showSort && (
+        <Select
+          value={filters.sortOrder}
+          onValueChange={(value) =>
+            updateFilters({ sortOrder: value as ProductSortOrder })
+          }
+        >
+          <SelectTrigger
+            className={cn("bg-white", isMobile ? "w-full" : "w-48")}
+          >
+            <span className="flex items-center gap-2">
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <SelectValue />
+            </span>
+          </SelectTrigger>
+          <SelectContent className="bg-white">
+            <SelectItem value="newest_first">Newest First</SelectItem>
+            <SelectItem value="oldest_first">Oldest First</SelectItem>
+            <SelectItem value="price_low_high">Price: Low to High</SelectItem>
+            <SelectItem value="price_high_low">Price: High to Low</SelectItem>
+            <SelectItem value="name_a_z">Name: A–Z</SelectItem>
+            <SelectItem value="name_z_a">Name: Z–A</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
     </div>
   );
 }
@@ -1206,427 +1850,275 @@ function collectImages(
   return out;
 }
 
-export function ProductImagesRenderer({
-  component,
-  theme,
-  product,
-}: {
-  component: Extract<PageComponent, { type: "product_images" }>;
-  theme: ThemeConfig;
-  product?: StorefrontProductLike;
-}) {
-  const { data } = component;
-  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
-  const { selectedVariantId } = useProductDetail();
+function ProductGalleryWidget({ node }: { node: CanvasNode }) {
+  const { product, selectedVariantId } = useProductDetail();
+  const { theme } = useRuntime();
+  const [idx, setIdx] = useState(0);
+  const [lightbox, setLightbox] = useState(false);
+
+  const aspect = (node.props.aspect as string) || "square";
+  const showThumbnails = node.props.showThumbnails !== false;
+  const zoomOnClick = node.props.zoomOnClick !== false;
 
   const images = useMemo(() => {
     if (!product) return [];
-
     if (product.product_type === "simple") {
       return collectImages(product.main_image_url, product.image_urls);
     }
-
-    const variantToUse = selectedVariantId
-      ? product.variants?.find((v) => v.id === selectedVariantId)
+    const v = selectedVariantId
+      ? product.variants?.find((item) => item.id === selectedVariantId)
       : product.variants?.[0];
-
-    const variantImages = collectImages(
-      variantToUse?.main_image_url,
-      variantToUse?.image_urls,
-    );
-    if (variantImages.length > 0) return variantImages;
-    return collectImages(product.main_image_url, product.image_urls);
+    const vImgs = collectImages(v?.main_image_url, v?.image_urls);
+    return vImgs.length > 0
+      ? vImgs
+      : collectImages(product.main_image_url, product.image_urls);
   }, [product, selectedVariantId]);
 
   useEffect(() => {
-    setSelectedImageIndex(0);
+    setIdx(0);
   }, [selectedVariantId]);
 
-  const count = images.length;
-  const goTo = useCallback(
-    (index: number) => {
-      if (count === 0) return;
-      setSelectedImageIndex(((index % count) + count) % count);
-    },
-    [count],
-  );
+  const aspectClass =
+    aspect === "portrait"
+      ? "aspect-[3/4]"
+      : aspect === "landscape"
+        ? "aspect-video"
+        : "aspect-square";
 
-  const prev = useCallback(() => {
-    goTo(selectedImageIndex - 1);
-  }, [goTo, selectedImageIndex]);
-
-  const next = useCallback(() => {
-    goTo(selectedImageIndex + 1);
-  }, [goTo, selectedImageIndex]);
-
-  const openLightbox = useCallback(() => {
-    setLightboxOpen(true);
-  }, []);
-
-  const aspectMap = {
-    square: "aspect-square",
-    portrait: "aspect-[3/4]",
-    landscape: "aspect-video",
-  };
-
-  const br = getBorderRadius(theme.borderRadius);
-  const showThumbs = data.showThumbnails && count > 1;
-  const zoomOnClick = data.zoomOnClick !== "none";
-  const zoomAction =
-    data.zoomOnClick === "double-click" ? "onDoubleClick" : "onClick";
-
-  const onKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        prev();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        next();
-      }
-    },
-    [prev, next],
-  );
-
-  useEffect(() => {
-    if (!lightboxOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setLightboxOpen(false);
-      if (e.key === "ArrowLeft") prev();
-      if (e.key === "ArrowRight") next();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [lightboxOpen, prev, next]);
-
-  useEffect(() => {
-    if (!lightboxOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [lightboxOpen]);
-
-  if (count === 0) {
+  if (images.length === 0) {
     return (
-      <div className="px-4 md:px-8 py-8">
-        <div
-          className={cn(
-            "bg-gray-200 flex items-center justify-center w-full max-w-3xl mx-auto max-h-[70vh] overflow-hidden",
-            aspectMap[data.mainImageAspect],
-          )}
-          style={{ borderRadius: br }}
-        >
-          <Package className="h-16 md:h-24 w-16 md:w-24 text-gray-400" />
-        </div>
+      <div
+        className={cn(
+          aspectClass,
+          "flex items-center justify-center border",
+        )}
+        style={{
+          borderRadius: theme.radius,
+          backgroundColor: theme.colors.surface,
+          borderColor: theme.colors.border,
+        }}
+      >
+        <Package className="h-16 w-16 opacity-25" />
       </div>
     );
   }
 
-  const thumbClass = (index: number) =>
-    cn(
-      "cursor-pointer border-2 overflow-hidden transition-all duration-150 aspect-square",
-      selectedImageIndex === index
-        ? "border-blue-500 opacity-100"
-        : "border-transparent opacity-60 hover:opacity-100 hover:border-gray-300",
-    );
-
-  const thumbs =
-    data.thumbnailPosition === "left" ? (
-      <div className="flex flex-col gap-2 w-16 md:w-20 shrink-0">
-        {images.map((img, i) => (
-          <button
-            key={i}
-            type="button"
-            aria-label={`View image ${i + 1}`}
-            onClick={() => setSelectedImageIndex(i)}
-            className={thumbClass(i)}
-            style={{ borderRadius: br }}
-          >
-            <img src={img} alt="" loading="lazy" className="w-full h-full object-cover" />
-          </button>
-        ))}
-      </div>
-    ) : (
-      <div className="flex gap-2 mt-4 justify-center flex-wrap">
-        {images.map((img, i) => (
-          <button
-            key={i}
-            type="button"
-            aria-label={`View image ${i + 1}`}
-            onClick={() => setSelectedImageIndex(i)}
-            className={cn(thumbClass(i), "w-16 md:w-20")}
-            style={{ borderRadius: br }}
-          >
-            <img src={img} alt="" loading="lazy" className="w-full h-full object-cover" />
-          </button>
-        ))}
-      </div>
-    );
-
-  const navArrow = (dir: "prev" | "next") => {
-    const Icon = dir === "prev" ? ChevronLeft : ChevronRight;
-    const disabled = !data.showNavigation || count <= 1;
-    const handler = dir === "prev" ? prev : next;
-    return (
-      <button
-        type="button"
-        aria-label={dir === "prev" ? "Previous image" : "Next image"}
-        disabled={disabled}
-        onClick={handler}
-        className={cn(
-          "absolute top-1/2 -translate-y-1/2 p-1.5 rounded-full",
-          "bg-white/80 hover:bg-white text-gray-700 shadow-sm transition",
-          "disabled:opacity-0 disabled:pointer-events-none",
-          dir === "prev" ? "left-2 md:left-3" : "right-2 md:right-3",
-        )}
-      >
-        <Icon className="h-5 w-5 md:h-6 md:w-6" />
-      </button>
-    );
-  };
-
   return (
-    <div
-      className={cn(
-        "px-4 md:px-8 py-6 md:py-8 w-full max-w-3xl mx-auto flex gap-4",
-        showThumbs && data.thumbnailPosition === "left"
-          ? "flex-col sm:flex-row"
-          : "flex-col",
-      )}
-      onKeyDown={onKeyDown}
-      tabIndex={0}
-      style={{ outline: "none" }}
-    >
-      {showThumbs && data.thumbnailPosition === "left" && thumbs}
-
+    <div className="space-y-3">
       <div
-        className={cn("flex-1 overflow-hidden relative", data.zoomOnHover ? "group" : "")}
-        style={{ borderRadius: br, maxHeight: "min(520px, 70vh)" }}
-      >
-        <div className={cn(aspectMap[data.mainImageAspect], "h-full w-full bg-gray-50")}>
-          <img
-            key={selectedImageIndex}
-            src={images[selectedImageIndex]}
-            alt={product?.product_name}
-            className={cn(
-              "w-full h-full object-contain transition-transform duration-300",
-              data.zoomOnHover && "group-hover:scale-110",
-            )}
-            {...(zoomOnClick && zoomAction === "onDoubleClick"
-              ? { onDoubleClick: openLightbox }
-              : zoomOnClick
-                ? { onClick: openLightbox }
-                : {})}
-          />
-        </div>
-
-        {data.showCounter && count > 1 && (
-          <span className="absolute bottom-2 right-2 text-xs font-medium bg-black/60 text-white px-2 py-0.5 rounded-full">
-            {selectedImageIndex + 1} / {count}
-          </span>
+        className={cn(
+          aspectClass,
+          "relative overflow-hidden border",
         )}
-
+        style={{
+          borderRadius: theme.radius,
+          backgroundColor: theme.colors.surface,
+          borderColor: theme.colors.border,
+        }}
+      >
+        <img
+          src={images[idx]}
+          alt={product?.product_name}
+          onClick={() => zoomOnClick && setLightbox(true)}
+          className={cn(
+            "h-full w-full object-contain",
+            zoomOnClick && "cursor-zoom-in",
+          )}
+        />
         {zoomOnClick && (
           <button
             type="button"
             aria-label="Zoom image"
-            onClick={openLightbox}
-            className="absolute top-2 right-2 p-1.5 rounded-full bg-white/80 hover:bg-white text-gray-700 shadow-sm transition"
+            onClick={() => setLightbox(true)}
+            className="absolute top-3 right-3 rounded-full bg-white/85 p-2 shadow-xs hover:bg-white"
           >
-            <ZoomIn className="h-4 w-4 md:h-5 md:w-5" />
+            <ZoomIn className="h-4 w-4" />
           </button>
         )}
-
-        {navArrow("prev")}
-        {navArrow("next")}
-      </div>
-
-      {showThumbs && data.thumbnailPosition === "bottom" && thumbs}
-
-      {lightboxOpen && (
-        <div className="fixed inset-0 z-[9999] bg-black/90 flex flex-col items-center justify-center">
-          <button
-            type="button"
-            aria-label="Close zoom"
-            onClick={() => setLightboxOpen(false)}
-            className="absolute top-4 right-4 text-white hover:text-gray-300 transition"
-          >
-            <X className="h-7 w-7" />
-          </button>
-
-          <div className="flex items-center gap-4 w-full max-w-5xl px-4">
+        {images.length > 1 && (
+          <>
             <button
               type="button"
               aria-label="Previous image"
-              disabled={count <= 1}
-              onClick={prev}
-              className="text-white hover:text-gray-300 transition disabled:opacity-30"
+              onClick={() =>
+                setIdx((i) => (i - 1 + images.length) % images.length)
+              }
+              className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-white/85 p-1.5 shadow-xs hover:bg-white"
             >
-              <ChevronLeft className="h-10 w-10" />
+              <ChevronLeft className="h-5 w-5" />
             </button>
-
-            <div className="flex-1 flex items-center justify-center">
-              <img
-                key={selectedImageIndex}
-                src={images[selectedImageIndex]}
-                alt={product?.product_name}
-                className="max-h-[85vh] max-w-full object-contain"
-              />
-            </div>
-
             <button
               type="button"
               aria-label="Next image"
-              disabled={count <= 1}
-              onClick={next}
-              className="text-white hover:text-gray-300 transition disabled:opacity-30"
+              onClick={() => setIdx((i) => (i + 1) % images.length)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-white/85 p-1.5 shadow-xs hover:bg-white"
             >
-              <ChevronRight className="h-10 w-10" />
+              <ChevronRight className="h-5 w-5" />
             </button>
-          </div>
+          </>
+        )}
+      </div>
 
-          {data.showCounter && count > 1 && (
-            <span className="mt-4 text-sm text-gray-300">
-              {selectedImageIndex + 1} / {count}
-            </span>
-          )}
+      {showThumbnails && images.length > 1 && (
+        <div className="flex gap-2 overflow-x-auto">
+          {images.map((url, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setIdx(i)}
+              className={cn(
+                "h-16 w-16 shrink-0 overflow-hidden border-2 transition-opacity",
+                i === idx
+                  ? "border-zinc-900 opacity-100"
+                  : "border-transparent opacity-55 hover:opacity-100",
+              )}
+              style={{ borderRadius: theme.radius }}
+            >
+              <img src={url} alt="" className="h-full w-full object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {lightbox && (
+        <div
+          onClick={() => setLightbox(false)}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/90 p-6"
+        >
+          <button
+            type="button"
+            onClick={() => setLightbox(false)}
+            className="absolute top-5 right-5 text-white hover:opacity-75"
+          >
+            <X className="h-7 w-7" />
+          </button>
+          <img
+            src={images[idx]}
+            alt={product?.product_name}
+            className="max-h-[88vh] max-w-full object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
     </div>
   );
 }
 
-const COLOR_SWATCH_MAP: Record<string, string> = {
+const SWATCH_COLORS: Record<string, string> = {
   black: "#111827",
   white: "#ffffff",
   red: "#ef4444",
   blue: "#2563eb",
   navy: "#1e3a8a",
   green: "#16a34a",
-  emerald: "#059669",
   yellow: "#eab308",
   gold: "#d97706",
   orange: "#ea580c",
   pink: "#ec4899",
   purple: "#7c3aed",
-  violet: "#7c3aed",
   brown: "#78350f",
-  beige: "#e5d3b3",
-  cream: "#fef3c7",
   gray: "#6b7280",
   grey: "#6b7280",
   silver: "#cbd5e1",
 };
 
-function resolveSwatchColor(attrName: string, value: string): string | null {
-  const key = attrName.toLowerCase();
-  if (
-    !key.includes("color") &&
-    !key.includes("colour") &&
-    !key.includes("shade") &&
-    !key.includes("swatch")
-  ) {
+function swatchColor(attr: string, val: string): string | null {
+  const k = attr.toLowerCase();
+  if (!k.includes("color") && !k.includes("colour") && !k.includes("shade")) {
     return null;
   }
-  const normalized = value.trim().toLowerCase();
-  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(normalized)) return normalized;
-  return COLOR_SWATCH_MAP[normalized] ?? null;
+  const v = val.trim().toLowerCase();
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)) return v;
+  return SWATCH_COLORS[v] ?? null;
 }
 
-function findBestVariantForSelection(
+function pickBestVariant(
   variants: StorefrontVariantLike[],
-  attrName: string,
-  value: string,
-  currentVariant: StorefrontVariantLike | null | undefined,
+  attr: string,
+  val: string,
+  current: StorefrontVariantLike | null | undefined,
 ): StorefrontVariantLike | undefined {
-  const candidates = variants.filter((v) => v.attributes[attrName] === value);
-  if (candidates.length === 0) return undefined;
-
-  const exactOther = candidates.find(
-    (v) =>
-      (v.stock_quantity ?? 0) > 0 &&
+  const list = variants.filter((v) => v.attributes[attr] === val);
+  if (list.length === 0) return undefined;
+  return (
+    list.find(
+      (v) =>
+        (v.stock_quantity ?? 0) > 0 &&
+        Object.keys(v.attributes).every(
+          (k) => k === attr || v.attributes[k] === current?.attributes[k],
+        ),
+    ) ??
+    list.find((v) =>
       Object.keys(v.attributes).every(
-        (k) => k === attrName || v.attributes[k] === currentVariant?.attributes[k],
+        (k) => k === attr || v.attributes[k] === current?.attributes[k],
       ),
+    ) ??
+    list.find((v) => (v.stock_quantity ?? 0) > 0) ??
+    list[0]
   );
-  if (exactOther) return exactOther;
-
-  const exactAnyStock = candidates.find((v) =>
-    Object.keys(v.attributes).every(
-      (k) => k === attrName || v.attributes[k] === currentVariant?.attributes[k],
-    ),
-  );
-  if (exactAnyStock) return exactAnyStock;
-
-  return candidates.find((v) => (v.stock_quantity ?? 0) > 0) ?? candidates[0];
 }
 
-function ProductInfoRenderer({
-  component,
-  theme,
-  product,
-}: {
-  component: Extract<PageComponent, { type: "product_info" }>;
-  theme: ThemeConfig;
-  product?: StorefrontProductLike;
-}) {
-  const { data } = component;
-  const [quantity, setQuantity] = useState(1);
-  const adapter = useAdapter();
-  const { selectedVariantId, setSelectedVariantId } = useProductDetail();
+function ProductBuyBoxWidget({ node }: { node: CanvasNode }) {
+  const { product, selectedVariantId, setSelectedVariantId } = useProductDetail();
+  const { adapter, theme, breakpoint } = useRuntime();
+  const isMobile = breakpoint === "mobile";
+  const [qty, setQty] = useState(1);
 
-  const br = getBorderRadius(theme.borderRadius);
+  const showSku = node.props.showSku !== false;
+  const showStockStatus = node.props.showStockStatus !== false;
+  const showQuantity = node.props.showQuantity !== false;
+  const buttonText = String(node.props.buttonText ?? "Add to Cart");
 
   if (!product) {
     return (
-      <div className="px-4 md:px-8 py-8">
-        <div className="p-8 bg-gray-100 rounded text-center text-gray-500">
-          No product data available
-        </div>
+      <div
+        className="rounded-xl border border-dashed p-8 text-center text-sm opacity-60"
+        style={{ borderColor: theme.colors.border }}
+      >
+        Select a product in the preview bar to inspect Buy Box
       </div>
     );
   }
 
   const isVariable = product.product_type === "variable";
-  const currentVariant =
-    isVariable && selectedVariantId
-      ? product.variants?.find((v) => v.id === selectedVariantId)
-      : null;
-
+  const currentVariant = isVariable
+    ? product.variants?.find((v) => v.id === selectedVariantId) ?? null
+    : null;
   const displayPrice = isVariable ? currentVariant?.price : product.base_price;
   const displaySku = isVariable ? currentVariant?.sku : product.sku;
   const stockCount = isVariable ? (currentVariant?.stock_quantity ?? 0) : 99;
   const inStock = stockCount > 0;
 
-  const variantAttributes =
+  const attrKeys =
     isVariable && product.variants?.length
       ? Array.from(
-          new Set(
-            product.variants.flatMap((v) => Object.keys(v.attributes || {})),
-          ),
+          new Set(product.variants.flatMap((v) => Object.keys(v.attributes))),
         )
       : [];
 
   return (
-    <div className="px-4 md:px-8 py-6 md:py-8 space-y-4">
-      <div>
+    <div className="space-y-5">
+      <div className="space-y-1.5">
         <h1
-          className="text-2xl md:text-3xl font-bold"
-          style={{ color: theme.colors.text, fontFamily: theme.fonts.heading }}
+          className={cn(
+            "font-bold tracking-tight",
+            isMobile ? "text-xl" : "text-3xl",
+          )}
+          style={{ fontFamily: theme.fonts.heading }}
         >
           {product.product_name}
         </h1>
-        {data.showSku && displaySku && (
-          <p className="text-xs md:text-sm text-gray-400 mt-1">
+        {showSku && displaySku && (
+          <p
+            className="text-xs"
+            style={{ fontFamily: theme.fonts.mono, color: theme.colors.textMuted }}
+          >
             SKU: {displaySku}
           </p>
         )}
-        {data.pricePosition === "below_name" && displayPrice != null && (
+        {displayPrice != null && (
           <p
-            className="text-xl md:text-2xl font-bold mt-2 tabular-nums"
+            className="pt-1 text-2xl font-bold tabular-nums"
             style={{ color: theme.colors.primary }}
           >
             ₦{displayPrice.toLocaleString()}
@@ -1634,15 +2126,15 @@ function ProductInfoRenderer({
         )}
       </div>
 
-      {data.showStockStatus && (
+      {showStockStatus && (
         <span
           className={cn(
-            "inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium",
+            "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
             !inStock
               ? "bg-red-100 text-red-700"
               : isVariable && stockCount <= 5
                 ? "bg-amber-100 text-amber-800"
-                : "bg-green-100 text-green-700",
+                : "bg-emerald-100 text-emerald-700",
           )}
         >
           {!inStock
@@ -1653,132 +2145,92 @@ function ProductInfoRenderer({
         </span>
       )}
 
-      {data.showVariantSelector &&
-        isVariable &&
-        product.variants &&
-        variantAttributes.length > 0 && (
-          <div className="space-y-4">
-            {variantAttributes.map((attrName) => {
-              const uniqueValues = Array.from(
-                new Set(
-                  product.variants!
-                    .map((v) => v.attributes[attrName])
-                    .filter((v) => v !== undefined),
-                ),
-              );
-
-              return (
-                <div key={attrName}>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs md:text-sm font-medium capitalize">
-                      {attrName}
-                    </span>
-                    {currentVariant?.attributes[attrName] && (
-                      <span className="text-xs text-gray-500">
-                        {currentVariant.attributes[attrName]}
-                      </span>
-                    )}
-                  </div>
-                  {data.variantSelectorStyle === "buttons" ? (
-                    <div className="flex gap-2 flex-wrap">
-                      {uniqueValues.map((value) => {
-                        const targetVariant = findBestVariantForSelection(
-                          product.variants!,
-                          attrName,
-                          String(value),
-                          currentVariant,
-                        );
-                        const isSelected =
-                          currentVariant?.attributes[attrName] === value;
-                        const optionInStock = product.variants!.some(
-                          (v) =>
-                            v.attributes[attrName] === value &&
-                            (v.stock_quantity ?? 0) > 0,
-                        );
-                        const swatch = resolveSwatchColor(attrName, String(value));
-
-                        return (
-                          <button
-                            key={String(value)}
-                            type="button"
-                            disabled={!targetVariant}
-                            onClick={() =>
-                              targetVariant && setSelectedVariantId(targetVariant.id)
-                            }
-                            className={cn(
-                              "inline-flex items-center gap-2 px-3 md:px-4 py-1.5 md:py-2 border-2 text-xs md:text-sm font-medium transition-all",
-                              isSelected
-                                ? "border-blue-600 bg-blue-50 text-blue-700 shadow-xs"
-                                : "border-gray-300 hover:border-blue-300",
-                              !optionInStock && "opacity-45 line-through",
-                            )}
-                            style={{ borderRadius: br }}
-                          >
-                            {swatch && (
-                              <span
-                                className="h-3.5 w-3.5 rounded-full border border-black/15 shrink-0"
-                                style={{ backgroundColor: swatch }}
-                              />
-                            )}
-                            <span>{String(value)}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <Select
-                      value={currentVariant?.attributes[attrName] as string}
-                      onValueChange={(value) => {
-                        const variant = findBestVariantForSelection(
-                          product.variants!,
-                          attrName,
-                          value,
-                          currentVariant,
-                        );
-                        if (variant) setSelectedVariantId(variant.id);
-                      }}
-                    >
-                      <SelectTrigger
-                        className="w-full"
-                        style={{ borderRadius: br }}
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent className="bg-white">
-                        {uniqueValues.map((value) => (
-                          <SelectItem key={String(value)} value={String(value)}>
-                            {String(value)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
+      {isVariable && product.variants && attrKeys.length > 0 && (
+        <div className="space-y-4">
+          {attrKeys.map((attr) => {
+            const values = Array.from(
+              new Set(
+                product.variants!
+                  .map((v) => v.attributes[attr])
+                  .filter((x) => x !== undefined),
+              ),
+            );
+            return (
+              <div key={attr} className="space-y-2">
+                <div className="flex justify-between text-xs font-medium">
+                  <span className="uppercase tracking-wider opacity-70">
+                    {attr}
+                  </span>
+                  <span>{currentVariant?.attributes[attr]}</span>
                 </div>
-              );
-            })}
-          </div>
-        )}
+                <div className="flex flex-wrap gap-2">
+                  {values.map((val) => {
+                    const target = pickBestVariant(
+                      product.variants!,
+                      attr,
+                      String(val),
+                      currentVariant,
+                    );
+                    const selected = currentVariant?.attributes[attr] === val;
+                    const available = product.variants!.some(
+                      (v) =>
+                        v.attributes[attr] === val &&
+                        (v.stock_quantity ?? 0) > 0,
+                    );
+                    const swatch = swatchColor(attr, String(val));
 
-      {data.showQuantitySelector && (
-        <div>
-          <p className="text-xs md:text-sm font-medium mb-2">Quantity</p>
-          <div className="flex items-center gap-2">
+                    return (
+                      <button
+                        key={String(val)}
+                        type="button"
+                        disabled={!target}
+                        onClick={() => target && setSelectedVariantId(target.id)}
+                        className={cn(
+                          "inline-flex items-center gap-2 border px-3.5 py-2 text-xs font-medium transition-all",
+                          selected
+                            ? "border-zinc-900 bg-zinc-900 text-white"
+                            : "bg-white hover:border-zinc-500",
+                          !available && "opacity-40 line-through",
+                        )}
+                        style={{ borderRadius: theme.radius }}
+                      >
+                        {swatch && (
+                          <span
+                            className="h-3 w-3 rounded-full border border-black/20"
+                            style={{ backgroundColor: swatch }}
+                          />
+                        )}
+                        <span>{String(val)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {showQuantity && (
+        <div className="space-y-1.5">
+          <Label className="text-xs uppercase tracking-wider opacity-70">
+            Quantity
+          </Label>
+          <div className="inline-flex items-center rounded-lg border bg-white">
             <button
               type="button"
-              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              className="w-8 h-8 border rounded flex items-center justify-center font-bold hover:bg-gray-50 text-sm md:text-base"
-              style={{ borderRadius: br }}
+              onClick={() => setQty((q) => Math.max(1, q - 1))}
+              className="h-9 w-9 text-sm font-semibold hover:bg-zinc-50"
             >
               -
             </button>
-            <span className="w-10 md:w-12 text-center text-sm md:text-base tabular-nums">
-              {quantity}
+            <span className="w-10 text-center text-sm font-medium tabular-nums">
+              {qty}
             </span>
             <button
               type="button"
-              onClick={() => setQuantity((q) => q + 1)}
-              className="w-8 h-8 border rounded flex items-center justify-center font-bold hover:bg-gray-50 text-sm md:text-base"
-              style={{ borderRadius: br }}
+              onClick={() => setQty((q) => q + 1)}
+              className="h-9 w-9 text-sm font-semibold hover:bg-zinc-50"
             >
               +
             </button>
@@ -1786,127 +2238,184 @@ function ProductInfoRenderer({
         </div>
       )}
 
-      {data.pricePosition === "above_cart" && displayPrice != null && (
-        <p
-          className="text-xl md:text-2xl font-bold tabular-nums"
-          style={{ color: theme.colors.primary }}
-        >
-          ₦{displayPrice.toLocaleString()}
-        </p>
-      )}
-
       <button
         type="button"
         disabled={!inStock}
         onClick={() => {
-          if (!product) return;
-          if (isVariable && (!selectedVariantId || !currentVariant)) {
-            toast.error("Please select a product variant first");
+          if (adapter.mode === "studio") return;
+          if (isVariable && !selectedVariantId) {
+            toast.error("Select a variant first");
             return;
           }
           void adapter.onAddToCart(
             product.product_id,
             isVariable ? selectedVariantId : null,
-            quantity,
+            qty,
           );
         }}
-        className="w-full py-3 md:py-4 font-semibold text-white flex items-center justify-center gap-2 md:gap-3 text-base md:text-lg transition-all hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-        style={{ backgroundColor: theme.colors.primary, borderRadius: br }}
+        className="w-full py-3.5 text-sm font-semibold text-white flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-45"
+        style={{
+          backgroundColor: theme.colors.primary,
+          borderRadius: theme.radius,
+        }}
       >
-        <ShoppingCart className="h-4 md:h-5 w-4 md:w-5" />
-        {data.addToCartButtonText}
+        <ShoppingCart className="h-4 w-4" />
+        {buttonText}
       </button>
     </div>
   );
 }
 
-function ProductTabsRenderer({
-  component,
-  product,
-}: {
-  component: Extract<PageComponent, { type: "product_tabs" }>;
-  product?: StorefrontProductLike;
-}) {
-  const { data } = component;
-  const [activeTabId, setActiveTabId] = useState(data.defaultTab);
+function ProductTabsWidget({ node }: { node: CanvasNode }) {
+  const { product } = useProductDetail();
+  const { theme } = useRuntime();
+  const tabs = Array.isArray(node.props.tabs)
+    ? (node.props.tabs as Array<{ id: string; label: string; content: string }>)
+    : [];
+  const [activeId, setActiveId] = useState(tabs[0]?.id ?? "");
 
-  const processedTabs = useMemo(() => {
-    if (!product?.product_description) return data.tabs;
-
-    return data.tabs.map((tab) => {
-      if (tab.label.toLowerCase().includes("description")) {
-        return {
-          ...tab,
-          content: `<p>${product.product_description}</p>`,
-        };
-      }
-      return tab;
-    });
-  }, [data.tabs, product]);
-
-  const enabledTabs = useMemo(
-    () => processedTabs.filter((t) => t.enabled),
-    [processedTabs],
-  );
-
-  const activeTab = useMemo(
-    () => enabledTabs.find((t) => t.id === activeTabId) ?? enabledTabs[0],
-    [enabledTabs, activeTabId],
-  );
-
-  const tabBtnClass = (isActive: boolean) => {
-    const base =
-      "px-3 md:px-4 py-2 md:py-2.5 text-xs md:text-sm font-medium transition-colors cursor-pointer ";
-    if (data.tabStyle === "underline")
-      return (
-        base +
-        `border-b-2 ${isActive ? "border-blue-500 text-blue-600" : "border-transparent text-gray-500 hover:text-gray-700"}`
-      );
-    if (data.tabStyle === "pills")
-      return (
-        base +
-        `rounded-full ${isActive ? "bg-blue-100 text-blue-700" : "text-gray-500 hover:bg-gray-100"}`
-      );
-    return (
-      base +
-      `border ${isActive ? "bg-white border-b-white -mb-px z-10 relative" : "bg-gray-50 text-gray-500"}`
-    );
-  };
-
-  if (enabledTabs.length === 0) {
-    return null;
-  }
+  if (tabs.length === 0) return null;
+  const active = tabs.find((t) => t.id === activeId) ?? tabs[0];
+  const body =
+    active.id === "desc" && product?.product_description
+      ? product.product_description
+      : active.content;
 
   return (
-    <div className="px-4 md:px-8 py-6 md:py-8">
-      <div
-        className={`flex overflow-x-auto ${data.tabStyle === "pills" ? "gap-2 p-1 bg-gray-100 rounded-full w-fit" : "border-b"}`}
-      >
-        {enabledTabs.map((tab) => (
+    <div className="space-y-4">
+      <div className="flex gap-6 border-b" style={{ borderColor: theme.colors.border }}>
+        {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
-            onClick={() => setActiveTabId(tab.id)}
-            className={tabBtnClass(tab.id === activeTab?.id)}
+            onClick={() => setActiveId(tab.id)}
+            className={cn(
+              "pb-3 text-sm font-medium border-b-2 transition-colors",
+              tab.id === active.id
+                ? "border-zinc-900 text-zinc-950"
+                : "border-transparent opacity-60 hover:opacity-100",
+            )}
           >
             {tab.label}
           </button>
         ))}
       </div>
-      {activeTab && (
-        <div
-          className={`${data.tabStyle === "boxed" ? "border border-t-0 rounded-b p-4 md:p-6" : "pt-4 md:pt-6"}`}
-        >
-          <div
-            className="prose prose-sm md:prose-lg max-w-none"
-            dangerouslySetInnerHTML={{ __html: activeTab.content }}
-          />
-        </div>
-      )}
+      <p
+        className="text-sm leading-relaxed max-w-3xl"
+        style={{ color: theme.colors.textMuted }}
+      >
+        {body}
+      </p>
     </div>
   );
 }
 
-function getBorderRadius(r: ThemeConfig["borderRadius"]): string {
-  return { none: "0", small: "0.25rem", medium: "0.5rem", large: "1rem" }[r];
+function RelatedProductsWidget({ node }: { node: CanvasNode }) {
+  const { products, currentProduct, breakpoint, theme } = useRuntime();
+  const isMobile = breakpoint === "mobile";
+  const title = String(node.props.title ?? "Related Products");
+  const limit = Number(node.props.limit ?? 4);
+  const columns = Number(node.props.columns ?? 4);
+  const effectiveCols =
+    breakpoint === "mobile"
+      ? Math.min(2, columns)
+      : breakpoint === "tablet"
+        ? Math.min(2, columns)
+        : columns;
+
+  const items = products
+    .filter((p) => p.product_id !== currentProduct?.product_id)
+    .slice(0, limit);
+
+  if (items.length === 0) return null;
+
+  return (
+    <div className="space-y-5 border-t pt-8" style={{ borderColor: theme.colors.border }}>
+      <h2
+        className={cn(
+          "font-bold tracking-tight",
+          isMobile ? "text-lg" : "text-2xl",
+        )}
+        style={{ fontFamily: theme.fonts.heading }}
+      >
+        {title}
+      </h2>
+      <div
+        className={cn("grid", isMobile ? "gap-3" : "gap-5")}
+        style={{
+          gridTemplateColumns: `repeat(${effectiveCols}, minmax(0, 1fr))`,
+        }}
+      >
+        {items.map((p) => (
+          <ProductCard
+            key={p.product_id}
+            product={p}
+            showPrice
+            showVariantCount
+            cardStyle="bordered"
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function NewsletterWidget({ node }: { node: CanvasNode }) {
+  const { theme, breakpoint } = useRuntime();
+  const isMobile = breakpoint === "mobile";
+  const [email, setEmail] = useState("");
+  const title = String(node.props.title ?? "Join Our List");
+  const subtitle = String(node.props.subtitle ?? "");
+  const placeholder = String(node.props.placeholder ?? "you@domain.com");
+  const buttonText = String(node.props.buttonText ?? "Subscribe");
+
+  return (
+    <div className="text-center space-y-3">
+      <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/10">
+        <Mail className="h-5 w-5" />
+      </div>
+      <h2
+        className={cn(
+          "font-bold tracking-tight",
+          isMobile ? "text-xl" : "text-3xl",
+        )}
+        style={{ fontFamily: theme.fonts.heading }}
+      >
+        {title}
+      </h2>
+      {subtitle && <p className="text-sm opacity-75">{subtitle}</p>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!email.trim()) return;
+          toast.success("Subscribed!");
+          setEmail("");
+        }}
+        className={cn(
+          "pt-2 flex gap-2 max-w-md mx-auto",
+          isMobile ? "flex-col" : "flex-row",
+        )}
+      >
+        <input
+          type="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder={placeholder}
+          className="h-11 flex-1 bg-white px-4 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
+          style={{ borderRadius: theme.radius }}
+        />
+        <button
+          type="submit"
+          className="h-11 px-6 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+          style={{
+            backgroundColor: theme.colors.accent,
+            borderRadius: theme.radius,
+          }}
+        >
+          {buttonText}
+        </button>
+      </form>
+    </div>
+  );
 }
