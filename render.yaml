@@ -5,7 +5,7 @@ services:
     rootDir: oja-backend
     plan: free
     buildCommand: pip install --upgrade pip uv && uv sync --frozen --no-dev
-    startCommand: uv run alembic upgrade head && uv run uvicorn src.main:app --host 0.0.0.0 --port $PORT
+    startCommand: .venv/bin/alembic upgrade head && .venv/bin/uvicorn src.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
@@ -44,7 +44,7 @@ services:
   - type: web
     name: oja-app
     runtime: static
-    buildCommand: npm ci && npm run build:app
+    buildCommand: rm -f package-lock.json && npm install && npm run build:app
     staticPublishPath: oja-app/dist
     routes:
       - type: rewrite
@@ -63,7 +63,7 @@ services:
   - type: web
     name: oja-storefront
     runtime: static
-    buildCommand: npm ci && npm run build:storefront
+    buildCommand: rm -f package-lock.json && npm install && npm run build:storefront
     staticPublishPath: oja-storefront/dist
     routes:
       - type: rewrite

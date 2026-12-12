@@ -1,8 +1,9 @@
 from functools import lru_cache
-from typing import List, Literal
+import json
+from typing import Annotated, List, Literal
 
 from pydantic import Field, PostgresDsn, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -70,7 +71,7 @@ class Settings(BaseSettings):
         description="The lifetime of a session", default=7
     )
     API_V1_STR: str = "api/v1"
-    ALLOWED_ORIGINS: List[str] = Field(
+    ALLOWED_ORIGINS: Annotated[List[str], NoDecode] = Field(
         description="Allowed origins for CORS",
         default=[
             "http://localhost:5173",
@@ -79,6 +80,30 @@ class Settings(BaseSettings):
             "http://127.0.0.1:5174",
         ],
     )
+
+    @field_validator("ALLOWED_ORIGINS", mode="before")
+    @classmethod
+    def _parse_allowed_origins(cls, v: object) -> object:
+        default_origins = [
+            "http://localhost:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:5174",
+        ]
+        if v is None:
+            return default_origins
+        if isinstance(v, list):
+            return v
+        if isinstance(v, str):
+            raw = v.strip()
+            if not raw:
+                return default_origins
+            if raw.startswith("["):
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    return [str(x).strip() for x in parsed if str(x).strip()]
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        return v
 
     # Third party integrations
     CLOUDINARY_NAME: str = Field(
