@@ -44,7 +44,7 @@ services:
   - type: web
     name: oja-app
     runtime: static
-    buildCommand: rm -f package-lock.json && npm install && npm run build:app
+    buildCommand: rm -rf node_modules package-lock.json && npm install && npm run build:app
     staticPublishPath: oja-app/dist
     routes:
       - type: rewrite
@@ -63,7 +63,7 @@ services:
   - type: web
     name: oja-storefront
     runtime: static
-    buildCommand: rm -f package-lock.json && npm install && npm run build:storefront
+    buildCommand: rm -rf node_modules package-lock.json && npm install && npm run build:storefront
     staticPublishPath: oja-storefront/dist
     routes:
       - type: rewrite
