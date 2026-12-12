@@ -1,6 +1,11 @@
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AppHref } from "./constants";
-import { errorRoutes, protectedRoutes, publicRoutes } from "./config";
+import {
+  errorRoutes,
+  protectedRoutes,
+  publicRoutes,
+  standaloneProtectedRoutes,
+} from "./config";
 import { lazy } from "react";
 
 const StorefrontPreviewPage = lazy(
@@ -58,6 +63,23 @@ export default function AppRoutes() {
                 />
               ))}
             </Route>
+
+            {/* Standalone full-screen routes rendered OUTSIDE DashboardLayout */}
+            {standaloneProtectedRoutes.map((route) => (
+              <Route
+                key={route.path}
+                path={route.path}
+                element={
+                  route.permissions ? (
+                    <PermissionRoute permissions={route.permissions}>
+                      {route.element}
+                    </PermissionRoute>
+                  ) : (
+                    route.element
+                  )
+                }
+              />
+            ))}
 
             {/* Standalone full-screen storefront preview — renders OUTSIDE the
                 dashboard layout so it is never clipped by the main nav */}

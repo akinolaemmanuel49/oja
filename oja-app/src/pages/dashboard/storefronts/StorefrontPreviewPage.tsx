@@ -1,205 +1,285 @@
-import { useMemo, useState, useEffect } from "react";
-import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { useState, useMemo } from "react";
+import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@oja/ui";
 import {
-  Monitor,
-  Smartphone,
-  Home,
-  ShoppingBag,
-  Package,
   ArrowLeft,
-  Pencil,
+  Monitor,
+  Tablet,
+  Smartphone,
+  Loader2,
+  Package,
 } from "lucide-react";
-
-import type {
-  StorefrontDesign,
-  PageType,
-  PageSpec,
-} from "@/types/storefront.design";
-import { PAGE_TYPE_LABELS } from "@/types/storefront.design";
-
-import { fetchStorefrontDesign } from "@/api/storefronts/fetchStorefrontDesign";
+import { fetchStorefront } from "@/api/storefronts/fetchStorefront";
 import { fetchStorefrontProducts } from "@/api/storefronts/fetchStorefrontProducts";
-import { AppLoader } from "@/components/loaders/AppLoader";
+import { fetchStorefrontDesign } from "@/api/storefronts/fetchStorefrontDesign";
 import { StorefrontProvider } from "@/contexts/StorefrontContext";
+import {
+  isV2Design,
+  createDefaultDesign,
+  findPageByKindOrSlug,
+  type Breakpoint,
+  type StorefrontDesign,
+} from "@/types/storefront.design";
 import { StorefrontRenderer } from "./components/StorefrontRenderer";
-import type { StorefrontProduct } from "@/types/storefront.product";
 
-const PAGE_TABS: Array<{ type: PageType; icon: React.ReactNode }> = [
-  { type: "home", icon: <Home className="h-4 w-4" /> },
-  { type: "products", icon: <ShoppingBag className="h-4 w-4" /> },
-  { type: "product_detail", icon: <Package className="h-4 w-4" /> },
-];
+export default StorefrontPreviewPage;
 
-const isPageType = (value: string | null): value is PageType =>
-  value === "home" || value === "products" || value === "product_detail";
-
-/**
- * Standalone, full-screen storefront preview page.
- *
- * Renders outside the dashboard layout so it is never clipped by the main
- * navigation. Can be opened via the designer ("Open in new tab") or directly.
- * Accepts `?page=home|products|product_detail` and `?product=<id>` query params
- * for deep-linking into a specific page/product.
- */
-export default function StorefrontPreviewPage() {
-  const { storeId } = useParams<{ storeId: string }>();
+export function StorefrontPreviewPage() {
+  const { storeId: storefrontId } = useParams<{ storeId: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
 
-  const requestedPage = searchParams.get("page");
-  const requestedProduct = searchParams.get("product");
+  const [viewMode, setViewMode] = useState<Breakpoint>("desktop");
+  const [selectedProductId, setSelectedProductId] = useState<string>("");
 
-  const [localPage, setLocalPage] = useState<PageType>(
-    isPageType(requestedPage) ? requestedPage : "home",
-  );
-  const [viewMode, setViewMode] = useState<"desktop" | "mobile">("desktop");
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(
-    requestedProduct,
-  );
+  const pageParam = searchParams.get("page") || "home";
+  const productIdParam = searchParams.get("productId") || "";
 
-  // Fetch live design + products once on mount
-  const { data: design, isLoading: designLoading } = useQuery({
-    queryKey: ["storefront-design", storeId!],
-    queryFn: fetchStorefrontDesign,
-    enabled: !!storeId,
+  const {
+    data: storefront,
+    isLoading: isLoadingStorefront,
+    error: storefrontError,
+  } = useQuery({
+    queryKey: ["storefront", storefrontId!],
+    queryFn: fetchStorefront,
+    enabled: !!storefrontId,
   });
 
-  const { data: storefrontProductsResponse, isLoading: productsLoading } =
-    useQuery({
-      queryKey: ["storefront-products", storeId!, 1, 100],
-      queryFn: fetchStorefrontProducts,
-      enabled: !!storeId,
-    });
+  const { data: productsRes, isLoading: isLoadingProducts } = useQuery({
+    queryKey: ["storefront-products", storefrontId!, 1, 100],
+    queryFn: fetchStorefrontProducts,
+    enabled: !!storefrontId,
+  });
+
+  const { data: designData, isLoading: isLoadingDesign } = useQuery({
+    queryKey: ["storefront-design", storefrontId!],
+    queryFn: fetchStorefrontDesign,
+    enabled: !!storefrontId,
+  });
 
   const storefrontProducts = useMemo(
-    () => storefrontProductsResponse?.data ?? [],
-    [storefrontProductsResponse],
+    () => productsRes?.data ?? [],
+    [productsRes],
   );
 
-  // Auto-select first product once products load
-  useEffect(() => {
-    if (storefrontProducts.length > 0 && !selectedProductId) {
-      const firstProduct =
-        storefrontProducts.find((p) => p.is_visible) || storefrontProducts[0];
-      if (firstProduct) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setSelectedProductId(firstProduct.product_id);
-      }
-    }
-  }, [storefrontProducts, selectedProductId]);
+  const design: StorefrontDesign | null = useMemo(() => {
+    if (!storefrontId || !storefront) return null;
+    const raw = designData ?? storefront.design_config;
+    if (isV2Design(raw)) return raw;
+    return createDefaultDesign(storefrontId, storefront.name);
+  }, [storefrontId, storefront, designData]);
 
-  const buildSpec = (page: PageType, design: StorefrontDesign): PageSpec => {
-    const pageData = design.pages[page];
-    return {
-      ...pageData,
-      theme: design.theme,
-    };
-  };
-
-  const sampleProduct = useMemo<StorefrontProduct | undefined>(() => {
-    if (!selectedProductId) return storefrontProducts[0];
+  const currentPage = useMemo(() => {
+    if (!design) return undefined;
     return (
-      storefrontProducts.find((p) => p.product_id === selectedProductId) ||
+      design.pages.find((p) => p.id === pageParam) ||
+      findPageByKindOrSlug(design, pageParam) ||
+      design.pages[0]
+    );
+  }, [design, pageParam]);
+
+  const activeProductId =
+    selectedProductId ||
+    productIdParam ||
+    storefrontProducts[0]?.product_id ||
+    "";
+
+  const currentProduct = useMemo(() => {
+    if (!storefrontProducts.length) return undefined;
+    return (
+      storefrontProducts.find((p) => p.product_id === activeProductId) ??
       storefrontProducts[0]
     );
-  }, [selectedProductId, storefrontProducts]);
+  }, [storefrontProducts, activeProductId]);
 
-  const isLoading = designLoading || productsLoading;
+  const selectPage = (pageKey: string, extra?: Record<string, string>) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("page", pageKey);
+    if (extra) {
+      Object.entries(extra).forEach(([k, v]) => next.set(k, v));
+    }
+    setSearchParams(next);
+  };
+
+  const handleNavigate = (path: string) => {
+    const clean = path.split("?")[0];
+    if (clean === "/" || clean === "") {
+      selectPage("home");
+      return;
+    }
+    if (clean === "/products") {
+      selectPage("products");
+      return;
+    }
+    if (clean.startsWith("/products/")) {
+      const prodId = clean.replace("/products/", "");
+      setSelectedProductId(prodId);
+      selectPage("product_detail", { productId: prodId });
+      return;
+    }
+    const slug = clean.replace(/^\//, "");
+    selectPage(slug);
+  };
+
+  const loading = isLoadingStorefront || isLoadingProducts || isLoadingDesign;
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 dark:bg-slate-950">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <p className="text-sm text-muted-foreground">
+            Loading storefront preview...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (storefrontError || !design || !currentPage || !storefrontId) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 dark:bg-slate-950">
+        <div className="text-center space-y-4">
+          <p className="text-destructive font-medium">
+            Failed to load storefront preview.
+          </p>
+          <Button
+            variant="outline"
+            onClick={() => navigate(`/storefronts/${storefrontId}/designer`)}
+          >
+            <ArrowLeft className="w-4 h-4 mr-2" />
+            Back to Studio
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="h-screen flex flex-col bg-gray-100">
-      {/* Header — minimal, standalone (no dashboard chrome) */}
-      <header className="bg-white border-b px-4 py-2.5 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" onClick={() => navigate(-1)}>
-            <ArrowLeft className="h-4 w-4 mr-1" />
-            Back
+    <div className="min-h-screen flex flex-col bg-slate-200/70 dark:bg-slate-950">
+      <header className="sticky top-0 z-50 h-14 px-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate(`/storefronts/${storefrontId}/designer`)}
+            className="gap-1.5"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Studio
           </Button>
-          <div className="h-5 w-px bg-gray-200" />
-          <div className="flex items-center gap-2">
-            {PAGE_TABS.map((tab) => (
+          <div className="h-5 w-px bg-slate-200 dark:bg-slate-800" />
+          <span className="text-sm font-semibold truncate">
+            {storefront?.name || "Storefront"} Preview
+          </span>
+
+          <div className="hidden md:flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 ml-2">
+            {design.pages.map((p) => (
               <button
-                key={tab.type}
-                onClick={() => setLocalPage(tab.type)}
-                className={[
-                  "flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium border-b-2 transition-colors",
-                  localPage === tab.type
-                    ? "border-blue-500 text-blue-600"
-                    : "border-transparent text-gray-500 hover:text-gray-700",
-                ].join(" ")}
+                key={p.id}
+                type="button"
+                onClick={() => selectPage(p.slug || p.kind)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                  currentPage.id === p.id
+                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+                }`}
               >
-                {tab.icon}
-                <span className="hidden sm:inline">
-                  {PAGE_TYPE_LABELS[tab.type]}
-                </span>
+                {p.title}
               </button>
             ))}
           </div>
+
+          {currentPage.kind === "product_detail" &&
+            storefrontProducts.length > 0 && (
+              <div className="flex items-center gap-1.5 ml-2">
+                <Package className="w-3.5 h-3.5 text-slate-400" />
+                <select
+                  value={currentProduct?.product_id ?? ""}
+                  onChange={(e) => {
+                    setSelectedProductId(e.target.value);
+                    selectPage("product_detail", { productId: e.target.value });
+                  }}
+                  className="text-xs border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 bg-white dark:bg-slate-900 max-w-[180px]"
+                >
+                  {storefrontProducts.map((p) => (
+                    <option key={p.product_id} value={p.product_id}>
+                      {p.product_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-0.5 bg-gray-100 rounded-md p-0.5">
-            <Button
-              variant={viewMode === "desktop" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => setViewMode("desktop")}
-              className="h-7 w-7 p-0"
-            >
-              <Monitor className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              variant={viewMode === "mobile" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => setViewMode("mobile")}
-              className="h-7 w-7 p-0"
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-
-          {storeId && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => navigate(`/storefronts/${storeId}/designer`)}
-            >
-              <Pencil className="h-4 w-4 mr-1.5" />
-              Edit in designer
-            </Button>
-          )}
+        <div className="flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
+          <button
+            type="button"
+            onClick={() => setViewMode("desktop")}
+            title="Desktop"
+            className={`p-1.5 rounded-md transition-colors ${
+              viewMode === "desktop"
+                ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                : "text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            <Monitor className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("tablet")}
+            title="Tablet"
+            className={`p-1.5 rounded-md transition-colors ${
+              viewMode === "tablet"
+                ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                : "text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            <Tablet className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("mobile")}
+            title="Mobile"
+            className={`p-1.5 rounded-md transition-colors ${
+              viewMode === "mobile"
+                ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                : "text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            <Smartphone className="w-4 h-4" />
+          </button>
         </div>
       </header>
 
-      {/* Body */}
-      <div className="flex-1 overflow-auto p-8">
-        {isLoading || !design ? (
-          <div className="flex items-center justify-center h-full">
-            <AppLoader text="Loading storefront preview..." />
-          </div>
-        ) : (
-          <div className="flex justify-center">
-            <div
-              className="bg-white shadow-2xl transition-all duration-300"
-              style={{
-                maxWidth: viewMode === "desktop" ? "100%" : "375px",
-                width: "100%",
-              }}
-            >
-              <StorefrontProvider storefrontId={storeId!} mode="preview">
-                <StorefrontRenderer
-                  spec={buildSpec(localPage, design)}
-                  storefrontProducts={storefrontProducts}
-                  currentProduct={
-                    localPage === "product_detail" ? sampleProduct : undefined
-                  }
-                />
-              </StorefrontProvider>
-            </div>
-          </div>
-        )}
-      </div>
+      <main className="flex-1 p-4 md:p-8 flex justify-center items-start overflow-auto">
+        <div
+          className="bg-white shadow-2xl rounded-lg overflow-hidden transition-all duration-300 border border-slate-200 dark:border-slate-800"
+          style={{
+            width:
+              viewMode === "mobile"
+                ? 390
+                : viewMode === "tablet"
+                ? 768
+                : "100%",
+            maxWidth: viewMode === "desktop" ? 1360 : undefined,
+            minHeight: "80vh",
+          }}
+        >
+          <StorefrontProvider storefrontId={storefrontId} mode="preview">
+            <StorefrontRenderer
+              design={design}
+              page={currentPage}
+              storefrontProducts={storefrontProducts}
+              currentProduct={currentProduct}
+              forcedBreakpoint={viewMode}
+              mode="preview"
+              onNavigate={handleNavigate}
+            />
+          </StorefrontProvider>
+        </div>
+      </main>
     </div>
   );
 }

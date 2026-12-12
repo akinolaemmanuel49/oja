@@ -2,38 +2,56 @@ import { useMemo, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   StorefrontRenderer as SharedStorefrontRenderer,
-  ProductImagesRenderer,
-  type PageSpec,
+  type Breakpoint,
   type StorefrontAdapter,
+  type StorefrontDesign,
+  type StorefrontPage,
+  type StudioEditorBridge,
 } from "@oja/storefront-renderer";
 import { toast } from "@oja/ui";
 import type { StorefrontProduct } from "@/types/storefront.product";
 import { useStorefront } from "@/hooks/useStorefront";
 import apiClient from "@/api/client";
 
-export { ProductImagesRenderer };
-
 interface StorefrontRendererProps {
-  spec: PageSpec;
+  design: StorefrontDesign;
+  page: StorefrontPage;
   storefrontProducts?: StorefrontProduct[];
   currentProduct?: StorefrontProduct;
+  forcedBreakpoint?: Breakpoint;
+  editor?: StudioEditorBridge;
   productSelector?: ReactNode;
+  onNavigate?: (path: string) => void;
+  mode?: "studio" | "preview" | "storefront";
 }
 
 export function StorefrontRenderer({
-  spec,
+  design,
+  page,
   storefrontProducts = [],
   currentProduct,
+  forcedBreakpoint,
+  editor,
   productSelector,
+  onNavigate,
+  mode: modeOverride,
 }: StorefrontRendererProps) {
   const navigate = useNavigate();
   const { mode, getProductPath, storefrontId } = useStorefront();
 
   const adapter = useMemo<StorefrontAdapter>(
     () => ({
-      mode,
-      getProductPath,
-      onNavigate: (path) => navigate(path),
+      mode: modeOverride ?? (editor ? "studio" : mode),
+      getProductPath: onNavigate
+        ? (productId: string) => `/products/${productId}`
+        : getProductPath,
+      onNavigate: (path) => {
+        if (onNavigate) {
+          onNavigate(path);
+          return;
+        }
+        navigate(path);
+      },
       onAddToCart: async (productId, variantId, quantity) => {
         if (!storefrontId) {
           toast.error("No storefront selected");
@@ -58,15 +76,18 @@ export function StorefrontRenderer({
         }
       },
     }),
-    [mode, getProductPath, navigate, storefrontId],
+    [editor, mode, modeOverride, getProductPath, navigate, onNavigate, storefrontId],
   );
 
   return (
     <SharedStorefrontRenderer
-      spec={spec}
+      design={design}
+      page={page}
       adapter={adapter}
       storefrontProducts={storefrontProducts}
       currentProduct={currentProduct}
+      forcedBreakpoint={forcedBreakpoint}
+      editor={editor}
       productSelector={productSelector}
     />
   );

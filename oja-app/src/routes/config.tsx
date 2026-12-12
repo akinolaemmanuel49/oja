@@ -246,15 +246,6 @@ export const protectedRoutes: RouteConfig[] = [
     },
   },
   {
-    path: "/storefronts/:storeId/designer",
-    element: <StorefrontDesigner />,
-    permissions: ["storefronts:update"],
-    meta: {
-      title: "ọjà - Storefront Designer",
-      noIndex: true,
-    },
-  },
-  {
     path: "/storefronts/:storeId/orders",
     element: <StorefrontOrders />,
     permissions: ["orders:read"],
@@ -353,6 +344,18 @@ export const protectedRoutes: RouteConfig[] = [
       title: "ọjà - Billing & Plans",
       description: "Manage subscription tier and usage",
       canonical: `${window.location.origin}${AppHref.billingRoute}`,
+    },
+  },
+];
+
+export const standaloneProtectedRoutes: RouteConfig[] = [
+  {
+    path: "/storefronts/:storeId/designer",
+    element: <StorefrontDesigner />,
+    permissions: ["storefronts:update"],
+    meta: {
+      title: "ọjà - Storefront Studio",
+      noIndex: true,
     },
   },
 ];

@@ -1,17 +1,25 @@
-import { Dialog,DialogContent,DialogTitle,Button,Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@oja/ui";
-import { Monitor, Smartphone, Home, ShoppingBag, Package, ExternalLink } from "lucide-react";
-import { useMemo, useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
-
-import type {
-  StorefrontDesign,
-  PageType,
-  PageSpec,
+import React, { useState, useMemo } from "react";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@oja/ui";
+import {
+  Monitor,
+  Tablet,
+  Smartphone,
+  X,
+  ExternalLink,
+  Package,
+} from "lucide-react";
+import {
+  findPageByKindOrSlug,
+  type Breakpoint,
+  type StorefrontDesign,
 } from "@/types/storefront.design";
-import { PAGE_TYPE_LABELS } from "@/types/storefront.design";
-
-import { fetchStorefrontProducts } from "@/api/storefronts/fetchStorefrontProducts";
-import { AppLoader } from "@/components/loaders/AppLoader";
+import type { StorefrontProduct } from "@/types/storefront.product";
 import { StorefrontProvider } from "@/contexts/StorefrontContext";
 import { StorefrontRenderer } from "./StorefrontRenderer";
 
@@ -19,219 +27,204 @@ interface PreviewDialogProps {
   open: boolean;
   onClose: () => void;
   design: StorefrontDesign;
-  /** Which page tab was active in the designer when preview was opened */
-  activePage: PageType;
-  /** Lets the designer sync its active tab when the user switches pages inside preview */
-  onPageChange: (page: PageType) => void;
+  activePageId: string;
+  onPageChange: (pageId: string) => void;
+  storefrontProducts?: StorefrontProduct[];
+  onOpenStandalonePreview?: () => void;
 }
 
-const PAGE_TABS: Array<{ type: PageType; icon: React.ReactNode }> = [
-  { type: "home", icon: <Home className="h-4 w-4" /> },
-  { type: "products", icon: <ShoppingBag className="h-4 w-4" /> },
-  { type: "product_detail", icon: <Package className="h-4 w-4" /> },
-];
-
-/**
- * Full-screen preview dialog showing rendered pages with live data.
- * Fetches real storefront products and passes them to the renderer.
- */
-export function PreviewDialog({
+export const PreviewDialog: React.FC<PreviewDialogProps> = ({
   open,
   onClose,
   design,
-  activePage,
+  activePageId,
   onPageChange,
-}: PreviewDialogProps) {
-  const [localPage, setLocalPage] = useState<PageType>(activePage);
-  const [viewMode, setViewMode] = useState<"desktop" | "mobile">("desktop");
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(
-    null,
+  storefrontProducts = [],
+  onOpenStandalonePreview,
+}) => {
+  const [viewMode, setViewMode] = useState<Breakpoint>("desktop");
+  const [previewProductId, setPreviewProductId] = useState<string>(
+    storefrontProducts[0]?.product_id ?? "",
   );
 
-  // Fetch real storefront products for preview
-  const { data: storefrontProductsResponse, isLoading } = useQuery({
-    queryKey: ["storefront-products", design.storefrontId, 1, 100],
-    queryFn: fetchStorefrontProducts,
-    enabled: open && !!design.storefrontId,
-  });
-
-  const storefrontProducts = useMemo(
-    () => storefrontProductsResponse?.data ?? [],
-    [storefrontProductsResponse],
+  const currentPage = useMemo(
+    () => design.pages.find((p) => p.id === activePageId) || design.pages[0],
+    [design.pages, activePageId],
   );
 
-  // Auto-select first product when products load
-  useEffect(() => {
-    if (storefrontProducts.length > 0 && !selectedProductId) {
-      const firstProduct =
-        storefrontProducts.find((p) => p.is_visible) || storefrontProducts[0];
-      if (firstProduct) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setSelectedProductId(firstProduct.product_id);
-      }
-    }
-  }, [storefrontProducts, selectedProductId]);
-
-  const handlePageChange = (page: PageType) => {
-    setLocalPage(page);
-    onPageChange(page); // keep designer tab in sync
-  };
-
-  // Build a full PageSpec for the renderer (inject shared theme)
-  const buildSpec = (page: PageType): PageSpec => {
-    const pageData = design.pages[page];
-    return {
-      ...pageData,
-      theme: design.theme,
-    };
-  };
-
-  // For product detail preview, use selected product
-  const sampleProduct = useMemo(() => {
-    if (!selectedProductId) return storefrontProducts[0];
+  const currentProduct = useMemo(() => {
+    if (!storefrontProducts.length) return undefined;
     return (
-      storefrontProducts.find((p) => p.product_id === selectedProductId) ||
+      storefrontProducts.find((p) => p.product_id === previewProductId) ??
       storefrontProducts[0]
     );
-  }, [selectedProductId, storefrontProducts]);
+  }, [storefrontProducts, previewProductId]);
+
+  const handleNavigate = (path: string) => {
+    const clean = path.split("?")[0];
+    if (clean === "/" || clean === "") {
+      const home = design.pages.find((p) => p.kind === "home");
+      if (home) onPageChange(home.id);
+      return;
+    }
+    if (clean === "/products") {
+      const productsPage = design.pages.find((p) => p.kind === "products");
+      if (productsPage) onPageChange(productsPage.id);
+      return;
+    }
+    if (clean.startsWith("/products/")) {
+      const prodId = clean.replace("/products/", "");
+      setPreviewProductId(prodId);
+      const detailPage = design.pages.find((p) => p.kind === "product_detail");
+      if (detailPage) onPageChange(detailPage.id);
+      return;
+    }
+    const matchedPage = findPageByKindOrSlug(design, clean);
+    if (matchedPage) onPageChange(matchedPage.id);
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-[95vw] h-[95vh] p-0 bg-gray-100 flex flex-col">
-        {/* Header */}
-        <div className="bg-white border-b px-6 py-3 flex items-center justify-between shrink-0">
-          <DialogTitle className="text-base">
-            Preview — {PAGE_TYPE_LABELS[localPage]}
-          </DialogTitle>
+    <Dialog open={open} onOpenChange={(isOpen: boolean) => !isOpen && onClose()}>
+      <DialogContent className="max-w-[95vw] w-[1400px] h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
+        <DialogHeader className="px-5 py-3 border-b bg-slate-50/80 dark:bg-slate-900/80 flex flex-row items-center justify-between space-y-0 shrink-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <DialogTitle className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              Live Storefront Preview
+            </DialogTitle>
+
+            <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-0.5 overflow-x-auto max-w-[480px]">
+              {design.pages.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onPageChange(p.id)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                    currentPage?.id === p.id
+                      ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+                  }`}
+                >
+                  {p.title}
+                </button>
+              ))}
+            </div>
+
+            {currentPage?.kind === "product_detail" &&
+              storefrontProducts.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <Package className="w-3.5 h-3.5 text-slate-400" />
+                  <select
+                    value={currentProduct?.product_id ?? ""}
+                    onChange={(e) => setPreviewProductId(e.target.value)}
+                    className="text-xs border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 max-w-[180px]"
+                  >
+                    {storefrontProducts.map((p) => (
+                      <option key={p.product_id} value={p.product_id}>
+                        {p.product_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+          </div>
 
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const params = new URLSearchParams();
-                params.set("page", localPage);
-                if (selectedProductId) params.set("product", selectedProductId);
-                const url = `/storefronts/${design.storefrontId}/preview?${params.toString()}`;
-                window.open(url, "_blank", "noopener,noreferrer");
-              }}
-              title="Open preview in a new tab"
-            >
-              <ExternalLink className="h-4 w-4 mr-1.5" />
-              Open in new tab
-            </Button>
-
-            <div className="flex items-center gap-0.5 bg-gray-100 rounded-md p-0.5">
-              <Button
-                variant={viewMode === "desktop" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => setViewMode("desktop")}
-                className="h-7 w-7 p-0"
-              >
-                <Monitor className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant={viewMode === "mobile" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => setViewMode("mobile")}
-                className="h-7 w-7 p-0"
-              >
-                <Smartphone className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        {/* Page switcher tabs */}
-        <div className="bg-white border-b px-4 shrink-0">
-          <nav className="flex gap-1">
-            {PAGE_TABS.map((tab) => (
+            <div className="flex items-center rounded-lg bg-slate-200/70 dark:bg-slate-800 p-0.5">
               <button
-                key={tab.type}
-                onClick={() => handlePageChange(tab.type)}
-                className={[
-                  "flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors",
-                  localPage === tab.type
-                    ? "border-blue-500 text-blue-600"
-                    : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300",
-                ].join(" ")}
+                type="button"
+                onClick={() => setViewMode("desktop")}
+                title="Desktop"
+                className={`p-1.5 rounded-md transition-colors ${
+                  viewMode === "desktop"
+                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
               >
-                {tab.icon}
-                {PAGE_TYPE_LABELS[tab.type]}
+                <Monitor className="w-4 h-4" />
               </button>
-            ))}
-          </nav>
-        </div>
-
-        {/* Preview content */}
-        <div className="flex-1 overflow-auto p-8">
-          {isLoading ? (
-            <div className="flex items-center justify-center h-full">
-              <AppLoader text="Loading products..." />
-            </div>
-          ) : (
-            <div className="flex justify-center">
-              <div
-                className="bg-white shadow-2xl transition-all duration-300"
-                style={{
-                  maxWidth: viewMode === "desktop" ? "100%" : "375px",
-                  width: "100%",
-                }}
+              <button
+                type="button"
+                onClick={() => setViewMode("tablet")}
+                title="Tablet"
+                className={`p-1.5 rounded-md transition-colors ${
+                  viewMode === "tablet"
+                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
               >
-                <StorefrontProvider
-                  storefrontId={design.storefrontId}
-                  mode="preview"
-                >
-                  <StorefrontRenderer
-                    spec={buildSpec(localPage)}
-                    storefrontProducts={storefrontProducts}
-                    currentProduct={
-                      localPage === "product_detail" ? sampleProduct : undefined
-                    }
-                    // Pass product selector for product detail page
-                    productSelector={
-                      localPage === "product_detail" &&
-                      storefrontProducts.length > 0 ? (
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm text-blue-900">
-                            Preview Mode • {storefrontProducts.length} products
-                            loaded
-                          </span>
-                          <span className="text-gray-300">•</span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm text-blue-900">
-                              Viewing:
-                            </span>
-                            <Select
-                              value={selectedProductId || ""}
-                              onValueChange={setSelectedProductId}
-                            >
-                              <SelectTrigger className="h-8 w-64 sm:w-40 bg-white border-blue-200">
-                                <SelectValue placeholder="Select product" />
-                              </SelectTrigger>
-                              <SelectContent className="bg-white">
-                                {storefrontProducts.map((product) => (
-                                  <SelectItem
-                                    key={product.product_id}
-                                    value={product.product_id}
-                                  >
-                                    {product.product_name}
-                                    {!product.is_visible && " (Hidden)"}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-                      ) : undefined
-                    }
-                  />
-                </StorefrontProvider>
-              </div>
+                <Tablet className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("mobile")}
+                title="Mobile"
+                className={`p-1.5 rounded-md transition-colors ${
+                  viewMode === "mobile"
+                    ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                <Smartphone className="w-4 h-4" />
+              </button>
             </div>
-          )}
+
+            {onOpenStandalonePreview && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onOpenStandalonePreview}
+                className="h-8 text-xs gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open Tab
+              </Button>
+            )}
+
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onClose}
+              className="h-8 w-8"
+              aria-label="Close preview"
+            >
+              <X className="w-4 h-4" />
+            </Button>
+          </div>
+        </DialogHeader>
+
+        <div className="flex-1 overflow-auto bg-slate-200/70 dark:bg-slate-950 p-4 md:p-6 flex justify-center items-start">
+          <div
+            className="bg-white shadow-2xl rounded-lg overflow-hidden transition-all duration-300 border border-slate-200 dark:border-slate-800"
+            style={{
+              width:
+                viewMode === "mobile"
+                  ? 390
+                  : viewMode === "tablet"
+                  ? 768
+                  : "100%",
+              maxWidth: viewMode === "desktop" ? 1320 : undefined,
+              minHeight: "100%",
+            }}
+          >
+            {currentPage && (
+              <StorefrontProvider
+                storefrontId={design.storefrontId || "preview"}
+                mode="preview"
+              >
+                <StorefrontRenderer
+                  design={design}
+                  page={currentPage}
+                  storefrontProducts={storefrontProducts}
+                  currentProduct={currentProduct}
+                  forcedBreakpoint={viewMode}
+                  mode="preview"
+                  onNavigate={handleNavigate}
+                />
+              </StorefrontProvider>
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>
   );
-}
+};

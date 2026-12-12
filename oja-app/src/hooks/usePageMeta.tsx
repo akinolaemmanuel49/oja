@@ -1,11 +1,21 @@
-import { errorRoutes, protectedRoutes, publicRoutes } from "@/routes/config";
+import {
+  errorRoutes,
+  protectedRoutes,
+  publicRoutes,
+  standaloneProtectedRoutes,
+} from "@/routes/config";
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 
 export function usePageMeta() {
   const location = useLocation();
 
-  const allRoutes = [...protectedRoutes, ...publicRoutes, ...errorRoutes];
+  const allRoutes = [
+    ...protectedRoutes,
+    ...standaloneProtectedRoutes,
+    ...publicRoutes,
+    ...errorRoutes,
+  ];
 
   // Try to match more precisely than just first segment
   const matchedRoute = allRoutes.find((route) => {
