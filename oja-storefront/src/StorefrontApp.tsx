@@ -1,6 +1,6 @@
 import { lazy, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { Toaster } from "@oja/ui";
 
 // Pages
@@ -8,6 +8,9 @@ const StorefrontHomePage = lazy(() => import("./pages/StorefrontHome"));
 const StorefrontProductsPage = lazy(() => import("./pages/StorefrontProducts"));
 const StorefrontProductDetailPage = lazy(
   () => import("./pages/StorefrontProductDetail"),
+);
+const StorefrontCustomPage = lazy(
+  () => import("./pages/StorefrontCustomPage"),
 );
 const StorefrontNotFoundPage = lazy(() => import("./pages/StorefrontNotFound"));
 const PaymentCallbackPage = lazy(() => import("./pages/PaymentCallback"));
@@ -132,8 +135,11 @@ export default function StorefrontApp({ storefrontSlug }: StorefrontAppProps) {
               element={<StorefrontNotFoundPage storefrontSlug={storefrontSlug} />}
             />
 
-            {/* Catch all - redirect to 404 */}
-            <Route path="*" element={<Navigate to="/404" replace />} />
+            {/* Dynamic storefront pages (single & nested slugs, falls back to 404) */}
+            <Route
+              path="/*"
+              element={<StorefrontCustomPage storefrontSlug={storefrontSlug} />}
+            />
           </Routes>
 
           <FloatingCartBar />

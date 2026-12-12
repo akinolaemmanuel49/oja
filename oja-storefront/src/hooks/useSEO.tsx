@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { isV2Design, findPageByKindOrSlug } from "@oja/storefront-renderer";
 import { fetchStorefrontBySlug } from "@/api/storefronts/fetchStorefrontBySlug";
 import { getStorefrontUrl } from "@/utils/subdomain";
 
@@ -23,16 +24,14 @@ export function useSEO(slug: string, options: SEOOptions = {}) {
   useEffect(() => {
     if (!storefront) return;
 
-    const homeMeta = storefront.design_config?.pages.home.meta;
-    const defaultTitle = storefront.meta_title || storefront.name || "Store";
+    const homeMeta = isV2Design(storefront.design_config)
+      ? findPageByKindOrSlug(storefront.design_config, "home")?.meta
+      : undefined;
+    const defaultTitle =
+      storefront.meta_title || homeMeta?.title || storefront.name || "Store";
     const defaultDescription =
-      storefront.meta_description ||
-      homeMeta?.description ||
-      "";
-    const defaultImage =
-      storefront.og_image ||
-      (homeMeta as Record<string, unknown>)?.image as string ||
-      "";
+      storefront.meta_description || homeMeta?.description || "";
+    const defaultImage = storefront.og_image || "";
     const defaultUrl = getStorefrontUrl(slug);
 
     const title = options.title || defaultTitle;

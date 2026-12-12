@@ -1,33 +1,33 @@
-// hooks/useStorefrontPage.ts
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  isV2Design,
+  createDefaultDesign,
+  findPageByKindOrSlug,
+  type StorefrontDesign,
+  type StorefrontPage,
+} from "@oja/storefront-renderer";
 
 import { fetchStorefrontBySlug } from "@/api/storefronts/fetchStorefrontBySlug";
 import { fetchPublicStorefrontProducts } from "@/api/storefronts/fetchPublicStorefrontProducts";
 
-import type { StorefrontDesign, PageSpec } from "@/types/storefront.design";
 import type { StorefrontProduct } from "@/types/storefront.product";
 import type { Storefront } from "@/types/storefront";
 
 interface UseStorefrontPageOptions {
   storefrontSlug: string;
-  pageType: keyof StorefrontDesign["pages"]; // 'home' | 'products' | 'product_detail'
-  productId?: string; // Required for product_detail page
+  pageType: string; // 'home' | 'products' | 'product_detail' | custom slug
+  productId?: string;
 }
 
 interface UseStorefrontPageResult {
-  // Make these nullable/optional since they might not be loaded yet
   storefront: Storefront | null | undefined;
   products: StorefrontProduct[];
   currentProduct: StorefrontProduct | null | undefined;
   design: StorefrontDesign | null;
-  pageSpec: PageSpec | null;
-
-  // Status
+  page: StorefrontPage | null;
   isLoading: boolean;
   error: Error | null;
-
-  // Helpers
   isStorefrontActive: boolean;
   isPageConfigured: boolean;
   isProductFound: boolean;
@@ -39,7 +39,6 @@ export function useStorefrontPage({
   pageType,
   productId,
 }: UseStorefrontPageOptions): UseStorefrontPageResult {
-  // Fetch storefront metadata and design config
   const {
     data: storefront,
     isLoading: isLoadingStorefront,
@@ -49,42 +48,39 @@ export function useStorefrontPage({
     queryFn: fetchStorefrontBySlug,
   });
 
-  // Fetch products once we have the storefront ID
   const { data: productsResponse, isLoading: isLoadingProducts } = useQuery({
     queryKey: ["public-storefront-products", storefront?.id || "", 1, 100],
     queryFn: fetchPublicStorefrontProducts,
     enabled: !!storefront?.id,
   });
 
-  // Extract design, page spec, and product data
-  const { design, pageSpec, currentProduct, allProducts } = useMemo(() => {
-    if (!storefront?.design_config || !productsResponse) {
+  const { design, page, currentProduct, allProducts } = useMemo(() => {
+    if (!storefront) {
       return {
         design: null,
-        pageSpec: null,
+        page: null,
         currentProduct: null,
-        allProducts: [],
+        allProducts: [] as StorefrontProduct[],
       };
     }
 
-    const design = storefront.design_config as StorefrontDesign;
-    const allProducts = productsResponse.data;
+    const resolvedDesign = isV2Design(storefront.design_config)
+      ? storefront.design_config
+      : createDefaultDesign(storefront.id, storefront.name);
 
-    // Find specific product for detail page
+    const resolvedPage = findPageByKindOrSlug(resolvedDesign, pageType) ?? null;
+    const allProducts = productsResponse?.data ?? [];
+
     const currentProduct = productId
       ? allProducts.find((p: StorefrontProduct) => p.product_id === productId)
       : null;
 
-    // Build full PageSpec by combining page data with shared theme
-    const pageData = design.pages[pageType];
-    const pageSpec: PageSpec | null = pageData
-      ? {
-          ...pageData,
-          theme: design.theme,
-        }
-      : null;
-
-    return { design, pageSpec, currentProduct, allProducts };
+    return {
+      design: resolvedDesign,
+      page: resolvedPage,
+      currentProduct,
+      allProducts,
+    };
   }, [storefront, productsResponse, pageType, productId]);
 
   const products = useMemo(() => allProducts, [allProducts]);
@@ -93,9 +89,8 @@ export function useStorefrontPage({
   const error = storefrontError;
 
   const isStorefrontActive = storefront?.status === "active";
-  const isPageConfigured = !!design && !!pageSpec;
+  const isPageConfigured = !!design && !!page;
 
-  // Product-specific checks
   const isProductFound = !productId || !!currentProduct;
   const isProductVisible = currentProduct?.is_visible ?? true;
 
@@ -104,7 +99,7 @@ export function useStorefrontPage({
     products,
     currentProduct,
     design,
-    pageSpec,
+    page,
     isLoading,
     error,
     isStorefrontActive,

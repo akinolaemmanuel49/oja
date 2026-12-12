@@ -2,32 +2,36 @@ import { useMemo, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   StorefrontRenderer as SharedStorefrontRenderer,
-  ProductImagesRenderer,
-  type PageSpec,
+  type Breakpoint,
   type StorefrontAdapter,
+  type StorefrontDesign,
+  type StorefrontPage,
 } from "@oja/storefront-renderer";
 import type { StorefrontProduct } from "@/types/storefront.product";
 import { useStorefront } from "@/hooks/useStorefront";
 import { useShop } from "@/hooks/useShop";
 
-export { ProductImagesRenderer };
-
 interface StorefrontRendererProps {
-  spec: PageSpec;
+  design: StorefrontDesign;
+  page: StorefrontPage;
   storefrontProducts?: StorefrontProduct[];
   currentProduct?: StorefrontProduct;
+  forcedBreakpoint?: Breakpoint;
   productSelector?: ReactNode;
 }
 
 export function StorefrontRenderer({
-  spec,
+  design,
+  page,
   storefrontProducts = [],
   currentProduct,
+  forcedBreakpoint,
   productSelector,
 }: StorefrontRendererProps) {
   const navigate = useNavigate();
   const { mode, getProductPath } = useStorefront();
-  const { addItem } = useShop();
+  const { cart, customer, addItem, setCartOpen, setSignInOpen, setOrdersOpen } =
+    useShop();
 
   const adapter = useMemo<StorefrontAdapter>(
     () => ({
@@ -36,16 +40,38 @@ export function StorefrontRenderer({
       onNavigate: (path) => navigate(path),
       onAddToCart: (productId, variantId, quantity) =>
         addItem(productId, variantId, quantity),
+      cartCount: cart?.count ?? 0,
+      isSignedIn: Boolean(customer),
+      onOpenCart: () => setCartOpen(true),
+      onOpenAccount: () => {
+        if (customer) {
+          setOrdersOpen(true);
+        } else {
+          setSignInOpen(true);
+        }
+      },
     }),
-    [mode, getProductPath, navigate, addItem],
+    [
+      mode,
+      getProductPath,
+      navigate,
+      addItem,
+      cart?.count,
+      customer,
+      setCartOpen,
+      setOrdersOpen,
+      setSignInOpen,
+    ],
   );
 
   return (
     <SharedStorefrontRenderer
-      spec={spec}
+      design={design}
+      page={page}
       adapter={adapter}
       storefrontProducts={storefrontProducts}
       currentProduct={currentProduct}
+      forcedBreakpoint={forcedBreakpoint}
       productSelector={productSelector}
     />
   );
