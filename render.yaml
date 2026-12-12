@@ -1,9 +1,3 @@
-databases:
-  - name: oja-db
-    databaseName: oja
-    user: oja
-    plan: free
-
 services:
   - type: web
     name: oja-backend
@@ -11,22 +5,17 @@ services:
     rootDir: oja-backend
     plan: free
     buildCommand: pip install --upgrade pip uv && uv sync --frozen --no-dev
-    preDeployCommand: uv run alembic upgrade head
-    startCommand: uv run uvicorn src.main:app --host 0.0.0.0 --port $PORT
+    startCommand: uv run alembic upgrade head && uv run uvicorn src.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: oja-db
-          property: connectionString
+        sync: false
       - key: DATABASE_URL_MIGRATION
-        fromDatabase:
-          name: oja-db
-          property: connectionString
+        sync: false
       - key: SECRET_KEY
         generateValue: true
       - key: ENVIRONMENT
-        value: staging
+        value: production
       - key: DEBUG
         value: "false"
       - key: ALLOWED_ORIGINS
