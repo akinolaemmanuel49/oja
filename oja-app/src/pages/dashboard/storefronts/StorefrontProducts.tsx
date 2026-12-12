@@ -1,7 +1,35 @@
 import { useState, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import { Button,Input,Card,CardContent,CardHeader,CardTitle,Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle,AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle,Alert,AlertDescription } from "@oja/ui";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Input,
+  Label,
+  Switch,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Alert,
+  AlertDescription,
+  toast,
+} from "@oja/ui";
 import {
   ArrowLeft,
   Plus,
@@ -14,7 +42,7 @@ import {
 } from "lucide-react";
 import { fetchStorefront } from "@/api/storefronts/fetchStorefront";
 import { fetchProducts } from "@/api/products/fetchProducts";
-import { addProductToStorefront } from "@/api/storefronts/addProductToStorefront";
+import { bulkAddProductsToStorefront } from "@/api/storefronts/bulkAddProductsToStorefront";
 import { fetchStorefrontProducts } from "@/api/storefronts/fetchStorefrontProducts";
 import { removeProductFromStorefront } from "@/api/storefronts/removeProductFromStorefront";
 import { updateStorefrontProduct } from "@/api/storefronts/updateStorefrontProduct";
@@ -34,6 +62,14 @@ export default function StorefrontProducts() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [dialogSearch, setDialogSearch] = useState("");
+  const [dialogTypeFilter, setDialogTypeFilter] = useState<
+    "all" | "simple" | "variable"
+  >("all");
+  const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(
+    new Set(),
+  );
+  const [initialVisible, setInitialVisible] = useState(true);
   const [productToRemove, setProductToRemove] = useState<string | null>(null);
 
   // Fetch storefront details
@@ -79,6 +115,25 @@ export default function StorefrontProducts() {
     return allProducts.filter((p) => !existingProductIds.has(p.id));
   }, [allProducts, storefrontProducts]);
 
+  const filteredAvailableProducts = useMemo(() => {
+    const q = dialogSearch.trim().toLowerCase();
+    return availableProducts.filter((p) => {
+      if (dialogTypeFilter !== "all" && p.type !== dialogTypeFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.sku ?? "").toLowerCase().includes(q) ||
+        Boolean(p.variants?.some((v) => (v.sku ?? "").toLowerCase().includes(q)))
+      );
+    });
+  }, [availableProducts, dialogSearch, dialogTypeFilter]);
+
+  const allFilteredSelected =
+    filteredAvailableProducts.length > 0 &&
+    filteredAvailableProducts.every((p) => selectedProductIds.has(p.id));
+
   // Filter displayed storefront products by search
   const filteredStorefrontProducts = useMemo(() => {
     if (!searchQuery.trim()) return storefrontProducts;
@@ -91,17 +146,24 @@ export default function StorefrontProducts() {
     );
   }, [storefrontProducts, searchQuery]);
 
-  // Mutation: Add product to storefront
-  const addProductMutation = useMutation({
-    mutationFn: (productId: string) =>
-      addProductToStorefront(storeId!, {
-        product_id: productId,
-        is_visible: true,
+  // Mutation: Bulk add products to storefront
+  const bulkAddMutation = useMutation({
+    mutationFn: (productIds: string[]) =>
+      bulkAddProductsToStorefront(storeId!, {
+        product_ids: productIds,
+        is_visible: initialVisible,
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       queryClient.invalidateQueries({
         queryKey: ["storefront-products", storeId!],
       });
+      toast.success(
+        `Added ${res.added} product${res.added === 1 ? "" : "s"} to ${storefront?.name || "storefront"}` +
+          (res.skipped > 0 ? ` (${res.skipped} skipped)` : ""),
+      );
+      setSelectedProductIds(new Set());
+      setDialogSearch("");
+      setDialogTypeFilter("all");
       setIsAddDialogOpen(false);
     },
   });
@@ -137,8 +199,43 @@ export default function StorefrontProducts() {
     },
   });
 
-  const handleAddProduct = (productId: string) => {
-    addProductMutation.mutate(productId);
+  const handleDialogOpenChange = (open: boolean) => {
+    setIsAddDialogOpen(open);
+    if (!open) {
+      setSelectedProductIds(new Set());
+      setDialogSearch("");
+      setDialogTypeFilter("all");
+      setInitialVisible(true);
+    }
+  };
+
+  const toggleProductSelection = (productId: string) => {
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) {
+        next.delete(productId);
+      } else {
+        next.add(productId);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const p of filteredAvailableProducts) next.delete(p.id);
+      } else {
+        for (const p of filteredAvailableProducts) next.add(p.id);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkAdd = () => {
+    if (selectedProductIds.size === 0) return;
+    bulkAddMutation.mutate(Array.from(selectedProductIds));
   };
 
   const handleRemoveProduct = () => {
@@ -325,68 +422,209 @@ export default function StorefrontProducts() {
         </CardContent>
       </Card>
 
-      {/* Add Product Dialog */}
-      <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto bg-white">
+      {/* Add Products Dialog */}
+      <Dialog open={isAddDialogOpen} onOpenChange={handleDialogOpenChange}>
+        <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col bg-white">
           <DialogHeader>
             <DialogTitle>Add Products to Storefront</DialogTitle>
             <DialogDescription>
-              Select products to add to {storefront?.name}
+              Select one or more catalog products to add to{" "}
+              {storefront?.name || "this storefront"}.
             </DialogDescription>
           </DialogHeader>
 
-          {addProductMutation.isError && (
+          {bulkAddMutation.isError && (
             <Alert variant="destructive">
               <AlertDescription>
-                {addProductMutation.error instanceof Error
-                  ? addProductMutation.error.message
-                  : "Failed to add product"}
+                {bulkAddMutation.error instanceof Error
+                  ? bulkAddMutation.error.message
+                  : "Failed to add selected products"}
               </AlertDescription>
             </Alert>
           )}
 
-          <div className="space-y-2">
+          {/* Search & Type Filter */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+              <Input
+                placeholder="Search by product name or SKU..."
+                value={dialogSearch}
+                onChange={(e) => setDialogSearch(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 shrink-0">
+              {(["all", "simple", "variable"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setDialogTypeFilter(t)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
+                    dialogTypeFilter === t
+                      ? "bg-white text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Selection Toolbar */}
+          {availableProducts.length > 0 && (
+            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
+              <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer select-none">
+                <Checkbox
+                  checked={allFilteredSelected}
+                  onCheckedChange={toggleSelectAllFiltered}
+                  disabled={filteredAvailableProducts.length === 0}
+                />
+                <span>
+                  {allFilteredSelected ? "Deselect all" : "Select all"} (
+                  {filteredAvailableProducts.length})
+                </span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                {selectedProductIds.size > 0 && (
+                  <>
+                    <Badge variant="secondary">
+                      {selectedProductIds.size} selected
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProductIds(new Set())}
+                      className="text-xs text-muted-foreground hover:text-foreground underline"
+                    >
+                      Clear
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Product List */}
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
             {isLoadingAllProducts ? (
-              <div className="flex items-center justify-center py-8">
+              <div className="flex items-center justify-center py-10">
                 <Loader2 className="h-6 w-6 animate-spin text-gray-500" />
               </div>
-            ) : availableProducts.length > 0 ? (
-              <div className="space-y-2 max-h-96 overflow-y-auto">
-                {availableProducts.map((product) => (
+            ) : availableProducts.length === 0 ? (
+              <div className="text-center py-10 text-sm text-gray-500">
+                All catalog products are already in this storefront.
+              </div>
+            ) : filteredAvailableProducts.length === 0 ? (
+              <div className="text-center py-10 text-sm text-gray-500">
+                No available products match your search.
+              </div>
+            ) : (
+              filteredAvailableProducts.map((product) => {
+                const isSelected = selectedProductIds.has(product.id);
+                const thumbUrl =
+                  product.main_image_url ||
+                  product.variants?.[0]?.main_image_url ||
+                  product.variants?.[0]?.image_urls?.[0];
+
+                return (
                   <div
                     key={product.id}
-                    className="flex items-center justify-between p-3 border rounded hover:bg-gray-50"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => toggleProductSelection(product.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleProductSelection(product.id);
+                      }
+                    }}
+                    className={`flex items-center gap-3 p-3 rounded-lg border transition-colors cursor-pointer ${
+                      isSelected
+                        ? "border-primary bg-blue-50/60"
+                        : "border-border hover:bg-gray-50"
+                    }`}
                   >
-                    <div className="flex-1">
-                      <div className="font-medium">{product.name}</div>
-                      <div className="text-sm text-gray-500">
+                    <span onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={() => toggleProductSelection(product.id)}
+                        aria-label={`Select ${product.name}`}
+                      />
+                    </span>
+
+                    <div className="h-10 w-10 rounded-md border border-border bg-gray-100 overflow-hidden shrink-0 flex items-center justify-center">
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={product.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Package className="h-4 w-4 text-gray-400" />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-sm truncate">
+                          {product.name}
+                        </span>
+                        <Badge variant="outline" className="text-[10px] capitalize">
+                          {product.type}
+                        </Badge>
+                      </div>
+                      <div className="text-xs text-gray-500 mt-0.5 truncate">
                         {product.type === "simple"
-                          ? `SKU: ${product.sku || "N/A"}`
+                          ? `SKU: ${product.sku || "N/A"} • ₦${(product.base_price ?? 0).toLocaleString()}`
                           : `${product.variants?.length || 0} variants`}
                       </div>
                     </div>
-                    <Button
-                      size="sm"
-                      onClick={() => handleAddProduct(product.id)}
-                      disabled={addProductMutation.isPending}
-                    >
-                      <Plus className="h-4 w-4 mr-1" />
-                      Add
-                    </Button>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="text-center py-8 text-gray-500">
-                All products are already in this storefront
-              </div>
+                );
+              })
             )}
           </div>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsAddDialogOpen(false)}>
-              Close
-            </Button>
+          <DialogFooter className="flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t pt-3">
+            <div className="flex items-center gap-2">
+              <Switch
+                id="bulk-add-visible"
+                checked={initialVisible}
+                onCheckedChange={setInitialVisible}
+              />
+              <Label
+                htmlFor="bulk-add-visible"
+                className="text-xs text-muted-foreground cursor-pointer"
+              >
+                Make visible on storefront immediately
+              </Label>
+            </div>
+
+            <div className="flex items-center gap-2 justify-end">
+              <Button
+                variant="outline"
+                onClick={() => handleDialogOpenChange(false)}
+                disabled={bulkAddMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                onClick={handleBulkAdd}
+                loading={bulkAddMutation.isPending}
+                disabled={
+                  selectedProductIds.size === 0 || bulkAddMutation.isPending
+                }
+              >
+                <Plus className="h-4 w-4" />
+                Add{" "}
+                {selectedProductIds.size > 0
+                  ? `${selectedProductIds.size} Product${selectedProductIds.size === 1 ? "" : "s"}`
+                  : "Selected"}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
