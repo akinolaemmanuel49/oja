@@ -221,13 +221,13 @@ export default function StorefrontProducts() {
     });
   };
 
-  const toggleSelectAllFiltered = () => {
+  const toggleSelectAllFiltered = (checked: boolean) => {
     setSelectedProductIds((prev) => {
       const next = new Set(prev);
-      if (allFilteredSelected) {
-        for (const p of filteredAvailableProducts) next.delete(p.id);
-      } else {
+      if (checked) {
         for (const p of filteredAvailableProducts) next.add(p.id);
+      } else {
+        for (const p of filteredAvailableProducts) next.delete(p.id);
       }
       return next;
     });
@@ -424,7 +424,7 @@ export default function StorefrontProducts() {
 
       {/* Add Products Dialog */}
       <Dialog open={isAddDialogOpen} onOpenChange={handleDialogOpenChange}>
-        <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col bg-white">
+        <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col gap-4 p-6 bg-white">
           <DialogHeader>
             <DialogTitle>Add Products to Storefront</DialogTitle>
             <DialogDescription>
@@ -444,7 +444,7 @@ export default function StorefrontProducts() {
           )}
 
           {/* Search & Type Filter */}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
               <Input
@@ -472,10 +472,10 @@ export default function StorefrontProducts() {
             </div>
           </div>
 
-          {/* Selection Toolbar */}
+          {/* Selection Toolbar (borderless inline controls) */}
           {availableProducts.length > 0 && (
-            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
-              <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer select-none">
+            <div className="flex items-center justify-between px-1 py-1 text-xs">
+              <label className="flex items-center gap-2.5 font-medium text-foreground cursor-pointer select-none">
                 <Checkbox
                   checked={allFilteredSelected}
                   onCheckedChange={toggleSelectAllFiltered}
@@ -487,7 +487,7 @@ export default function StorefrontProducts() {
                 </span>
               </label>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 {selectedProductIds.size > 0 && (
                   <>
                     <Badge variant="secondary">
@@ -507,7 +507,7 @@ export default function StorefrontProducts() {
           )}
 
           {/* Product List */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1">
             {isLoadingAllProducts ? (
               <div className="flex items-center justify-center py-10">
                 <Loader2 className="h-6 w-6 animate-spin text-gray-500" />
@@ -587,7 +587,7 @@ export default function StorefrontProducts() {
             )}
           </div>
 
-          <DialogFooter className="flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t pt-3">
+          <DialogFooter className="flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t pt-4">
             <div className="flex items-center gap-2">
               <Switch
                 id="bulk-add-visible"

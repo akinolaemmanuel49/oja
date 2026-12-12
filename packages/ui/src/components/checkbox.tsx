@@ -34,7 +34,11 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
             "peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
             isChecked && "border-primary bg-primary text-primary-foreground",
           )}
-          onClick={() => onCheckedChange?.(!isChecked)}
+          onClick={(e) => {
+            e.preventDefault();
+            if (disabled) return;
+            onCheckedChange?.(!isChecked);
+          }}
         >
           {isChecked && (
             <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" aria-hidden="true">
