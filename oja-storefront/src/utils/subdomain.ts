@@ -1,14 +1,23 @@
 /**
- * Subdomain Extraction Utility
+ * Storefront Multi-Tenant URL & Routing Mode Utilities
  *
- * Extracts the storefront slug from the hostname for multi-tenant routing.
- *
- * Examples:
- * - galaxy.localhost:3000 → "galaxy"
- * - mystore.example.com → "mystore"
- * - localhost:3000 → null (no subdomain)
- * - example.com → null (no subdomain)
+ * Supports two routing modes configured via `VITE_STOREFRONT_ROUTING_MODE`:
+ * - `"subdomain"` (default): `http://janes.localhost:5174/products`
+ * - `"path"` (deployments without custom wildcard domains): `https://localhost:5174/janes/products`
  */
+
+export type StorefrontRoutingMode = "subdomain" | "path";
+
+const RESERVED_ROOT_SEGMENTS = new Set(["payment-callback", "404"]);
+
+export function getStorefrontRoutingMode(): StorefrontRoutingMode {
+  const raw = String(
+    import.meta.env.VITE_STOREFRONT_ROUTING_MODE ?? "",
+  )
+    .trim()
+    .toLowerCase();
+  return raw === "path" ? "path" : "subdomain";
+}
 
 /**
  * Extract subdomain (storefront slug) from hostname
@@ -17,37 +26,66 @@
  * @returns The subdomain/slug or null if not found
  */
 export function extractSubdomain(hostname: string): string | null {
-  // Remove port if present (e.g., "galaxy.localhost:3000" → "galaxy.localhost")
   const hostWithoutPort = hostname.split(":")[0];
-
-  // Split by dots
   const parts = hostWithoutPort.split(".");
 
-  // If hostname is just "localhost" or has only 1 part, no subdomain
   if (parts.length < 2) {
     return null;
   }
 
-  // Special handling for localhost (galaxy.localhost → "galaxy")
   if (parts[parts.length - 1] === "localhost") {
-    // If it's just "localhost", no subdomain
-    if (parts.length === 1) {
-      return null;
-    }
-    // Return the first part as subdomain
-    return parts[0];
+    return parts[0] || null;
   }
 
-  // For regular domains (mystore.example.com → "mystore")
-  // Assumes the subdomain is the first part
-  // If you have multi-level domains like mystore.shop.example.com,
-  // you'd need more sophisticated logic here
   if (parts.length >= 3) {
     return parts[0];
   }
 
-  // For 2-part domains like "example.com", no subdomain
   return null;
+}
+
+/**
+ * Extract storefront slug from the first URL path segment for path-based routing.
+ * Returns null on `/` or reserved platform routes like `/payment-callback` and `/404`.
+ */
+export function extractSlugFromPath(pathname: string): string | null {
+  const trimmed = pathname.replace(/^\/+/, "");
+  if (!trimmed) return null;
+  const firstSegment = trimmed.split("/")[0]?.trim().toLowerCase() ?? "";
+  if (!firstSegment || RESERVED_ROOT_SEGMENTS.has(firstSegment)) {
+    return null;
+  }
+  return firstSegment;
+}
+
+/**
+ * Resolve the active storefront slug and React Router `basename` from location.
+ */
+export function resolveStorefrontSlug(
+  loc: Pick<Location, "hostname" | "pathname" | "search">,
+): { slug: string | null; routerBasename: string | undefined } {
+  // Payment callbacks (Paystack) land on the bare host `/payment-callback?storefront_slug=<slug>`
+  if (loc.pathname.startsWith("/payment-callback")) {
+    const callbackSlug = new URLSearchParams(loc.search).get("storefront_slug");
+    const slug =
+      callbackSlug ||
+      extractSubdomain(loc.hostname) ||
+      null;
+    return { slug, routerBasename: undefined };
+  }
+
+  if (getStorefrontRoutingMode() === "path") {
+    const slug = extractSlugFromPath(loc.pathname);
+    return {
+      slug,
+      routerBasename: slug ? `/${slug}` : undefined,
+    };
+  }
+
+  return {
+    slug: extractSubdomain(loc.hostname),
+    routerBasename: undefined,
+  };
 }
 
 /**
@@ -58,21 +96,25 @@ export function hasSubdomain(hostname: string): boolean {
 }
 
 /**
- * Get the full storefront URL for a given slug
- * Useful for generating links or redirects
- *
- * @param slug - The storefront slug
- * @param path - Optional path to append (e.g., "/products")
+ * Build the full external storefront URL for a given slug and optional path.
+ * Respects `VITE_STOREFRONT_ROUTING_MODE` ("subdomain" vs "path").
  */
-export function getStorefrontUrl(slug: string, path: string = "/"): string {
-  const { protocol, port } = window.location;
+export function getStorefrontUrl(slug: string, path: string = ""): string {
+  const cleanPath =
+    !path || path === "/"
+      ? ""
+      : path.startsWith("/")
+        ? path
+        : `/${path}`;
 
-  // Determine base domain (localhost vs production domain)
-  const baseDomain = window.location.hostname.includes("localhost")
+  if (getStorefrontRoutingMode() === "path") {
+    return `${window.location.origin}/${slug}${cleanPath}`;
+  }
+
+  const { protocol, port, hostname } = window.location;
+  const baseDomain = hostname.includes("localhost")
     ? "localhost"
-    : window.location.hostname.split(".").slice(-2).join(".");
-
-  // Construct URL with subdomain
+    : hostname.split(".").slice(-2).join(".");
   const portPart = port ? `:${port}` : "";
-  return `${protocol}//${slug}.${baseDomain}${portPart}${path}`;
+  return `${protocol}//${slug}.${baseDomain}${portPart}${cleanPath}`;
 }

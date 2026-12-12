@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState } from "react";
+import { lazy } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { Toaster } from "@oja/ui";
@@ -16,7 +16,7 @@ const StorefrontNotFoundPage = lazy(() => import("./pages/StorefrontNotFound"));
 const PaymentCallbackPage = lazy(() => import("./pages/PaymentCallback"));
 
 // Utils
-import { extractSubdomain } from "./utils/subdomain";
+import { getStorefrontRoutingMode } from "./utils/subdomain";
 
 // Shop (customer auth, cart, checkout)
 import { CartDrawer } from "./shop/CartDrawer";
@@ -37,52 +37,21 @@ const queryClient = new QueryClient({
 
 interface StorefrontAppProps {
   storefrontSlug: string;
+  routerBasename?: string;
 }
 
 /**
  * Main Storefront Application Component
  *
- * Handles subdomain detection for multi-tenant storefront routing.
- *
- * Expected URL patterns:
- * - galaxy.localhost:3000 → home page for "galaxy" store
- * - galaxy.localhost:3000/products → products listing for "galaxy" store
- * - galaxy.localhost:3000/products/:productId → product detail for "galaxy" store
- *
- * The subdomain (slug) is extracted once at app mount and passed down via routing.
+ * Supports both subdomain routing (`janes.localhost:5174/products`) and
+ * path-based routing (`localhost:5174/janes/products`) via `VITE_STOREFRONT_ROUTING_MODE`.
  */
-export default function StorefrontApp({ storefrontSlug }: StorefrontAppProps) {
-  const [isLoadingSlug, setIsLoadingSlug] = useState(true);
+export default function StorefrontApp({
+  storefrontSlug,
+  routerBasename,
+}: StorefrontAppProps) {
+  const routingMode = getStorefrontRoutingMode();
 
-  // Extract subdomain on mount
-  useEffect(() => {
-    const slug = extractSubdomain(window.location.hostname);
-
-    // For development: allow localhost without subdomain for testing
-    // In production, you'd redirect or show error for missing subdomain
-    if (!slug) {
-      console.warn(
-        "No subdomain detected. Use format: yourstore.localhost:3000",
-      );
-    }
-
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setIsLoadingSlug(false);
-  }, []);
-
-  // Show loading state while detecting subdomain
-  if (isLoadingSlug) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading store...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Show error if no subdomain found (in production, you might redirect to main site)
   if (!storefrontSlug) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -94,7 +63,9 @@ export default function StorefrontApp({ storefrontSlug }: StorefrontAppProps) {
             Unable to detect store from URL. Please use the format:
           </p>
           <code className="block bg-gray-100 p-4 rounded text-sm">
-            yourstore.localhost:3000
+            {routingMode === "path"
+              ? "yourstore.com/yourstore"
+              : "yourstore.localhost:5174"}
           </code>
         </div>
       </div>
@@ -104,7 +75,7 @@ export default function StorefrontApp({ storefrontSlug }: StorefrontAppProps) {
   return (
     <QueryClientProvider client={queryClient}>
       <ShopProvider storefrontSlug={storefrontSlug}>
-        <BrowserRouter>
+        <BrowserRouter basename={routerBasename}>
           <Routes>
             {/* Home page */}
             <Route
