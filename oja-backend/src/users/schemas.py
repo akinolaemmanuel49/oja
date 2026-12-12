@@ -31,10 +31,10 @@ class UserOut(BaseModel):
     email: EmailStr
     first_name: str
     last_name: str
-    full_name: Optional[str]
+    full_name: Optional[str] = None
     is_active: bool
-    tenant_id: Optional[UUID]
-    is_root: Optional[bool]
+    tenant_id: Optional[UUID] = None
+    is_root: Optional[bool] = None
     created_at: datetime
 
     model_config = ConfigDict(
@@ -78,7 +78,7 @@ class UserPermissionOut(BaseModel):
     name: str
     resource: str
     action: str
-    description: Optional[str]
+    description: Optional[str] = None
     granted_at: datetime  # When it was granted to the user
 
     model_config = ConfigDict(

@@ -1,4 +1,4 @@
-.PHONY: help install dev-app dev-storefront dev-backend build build-app build-storefront lint lint-app lint-storefront test test-backend migrate migrate-down docker-up docker-down check
+.PHONY: help install dev dev-app dev-storefront dev-backend build build-app build-storefront lint lint-app lint-storefront test test-backend migrate migrate-down docker-migrate docker-up docker-down check
 
 SHELL := /bin/bash
 UV ?= uv
@@ -14,14 +14,25 @@ install: ## Install frontend workspace and backend Python dependencies
 	$(NPM) run install:all
 	cd $(BACKEND_DIR) && $(UV) sync
 
+dev: ## Start backend, admin app, and storefront dev servers concurrently
+	@trap 'kill 0' INT TERM EXIT; \
+	$(MAKE) dev-backend & \
+	$(MAKE) dev-app & \
+	$(MAKE) dev-storefront & \
+	wait
+
 dev-app: ## Start admin dashboard dev server (port 5173)
 	$(NPM) run dev --workspace=oja-app -- --port 5173
 
 dev-storefront: ## Start public storefront dev server (port 5174)
 	$(NPM) run dev --workspace=oja-storefront -- --port 5174
 
+define HOST_DB_ENV
+eval "$$(cd $(BACKEND_DIR) && $(UV) run python -c "import os, re, shlex; from dotenv import dotenv_values; env = {**dotenv_values('../.env'), **dotenv_values('.env')}; lines = []; [lines.append(f'export {k}={shlex.quote(re.sub(r\"@db(?=[/:?]|$$)\", \"@localhost\", v))}') for k in ('DATABASE_URL','DATABASE_URL_MIGRATION') if (v := os.environ.get(k) or env.get(k))]; print('\n'.join(lines))")"
+endef
+
 dev-backend: ## Start FastAPI backend dev server (port 8000)
-	cd $(BACKEND_DIR) && $(UV) run fastapi dev src/main.py --host 0.0.0.0 --port 8000
+	@$(HOST_DB_ENV) && cd $(BACKEND_DIR) && $(UV) run fastapi dev src/main.py --host 0.0.0.0 --port 8000
 
 build: build-app build-storefront ## Typecheck and build all frontend apps
 
@@ -44,11 +55,14 @@ test: test-backend ## Run all test suites
 test-backend: ## Compile-check and run backend unit tests
 	cd $(BACKEND_DIR) && $(UV) run python -m compileall -q src && $(UV) run python -m unittest discover -s tests -v
 
-migrate: ## Apply pending Alembic database migrations
-	cd $(BACKEND_DIR) && $(UV) run alembic upgrade head
+migrate: ## Apply pending Alembic database migrations (rewrites Docker @db: host to @localhost: on host)
+	@$(HOST_DB_ENV) && cd $(BACKEND_DIR) && $(UV) run alembic upgrade head
 
 migrate-down: ## Roll back the latest Alembic migration by 1 revision
-	cd $(BACKEND_DIR) && $(UV) run alembic downgrade -1
+	@$(HOST_DB_ENV) && cd $(BACKEND_DIR) && $(UV) run alembic downgrade -1
+
+docker-migrate: ## Apply pending Alembic migrations inside the running api container
+	docker compose exec api alembic upgrade head
 
 docker-up: ## Build and start all Docker Compose services
 	docker compose up --build -d
