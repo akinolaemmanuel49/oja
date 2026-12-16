@@ -47,22 +47,65 @@ function money(value: number) {
 function SalesChart({ series }: { series: CommerceAnalytics["sales_series"] }) {
   const max = Math.max(1, ...series.map((d) => d.revenue));
   if (series.length === 0) {
-    return <p className="py-12 text-center text-sm text-muted-foreground">No sales in this period yet.</p>;
+    return (
+      <p className="py-12 text-center text-sm text-muted-foreground">
+        No sales in this period yet.
+      </p>
+    );
   }
   return (
-    <div className="flex h-56 items-end gap-1 overflow-x-auto pt-4">
-      {series.map((point) => (
-        <div key={point.date} className="group flex min-w-8 flex-1 flex-col items-center gap-1">
-          <div className="relative flex h-full w-full items-end">
-            <div
-              className="w-full rounded-t bg-emerald-500/80 transition-all group-hover:bg-emerald-600"
-              style={{ height: `${Math.max(3, (point.revenue / max) * 100)}%` }}
-              title={`${point.date}: ${money(point.revenue)} (${point.orders} orders)`}
-            />
-          </div>
-          <span className="text-[9px] text-muted-foreground">{point.date.slice(5)}</span>
+    <div className="flex gap-3 pt-4">
+      {/* Y-axis scale */}
+      <div className="flex h-48 shrink-0 flex-col justify-between pb-5 text-right text-[10px] tabular-nums text-muted-foreground">
+        <span>{money(max)}</span>
+        <span>{money(Math.round(max / 2))}</span>
+        <span>{money(0)}</span>
+      </div>
+
+      {/* Plot area */}
+      <div className="relative flex-1 overflow-x-auto">
+        <div className="relative flex h-48 min-w-full items-stretch gap-1.5 border-b border-l border-zinc-200 px-2 pb-0">
+          {/* Subtle horizontal gridlines */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-zinc-200/70" />
+          <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-zinc-200/70" />
+
+          {series.map((point) => {
+            const pct = point.revenue > 0 ? Math.max(4, (point.revenue / max) * 100) : 0;
+            return (
+              <div
+                key={point.date}
+                className="group relative flex h-full min-w-9 flex-1 flex-col items-center justify-end"
+              >
+                <div className="pointer-events-none absolute -top-7 left-1/2 z-10 hidden -translate-x-1/2 whitespace-nowrap rounded bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-white shadow group-hover:block">
+                  {point.date}: {money(point.revenue)} ({point.orders} {point.orders === 1 ? "order" : "orders"})
+                </div>
+                <div className="flex h-full w-full items-end">
+                  <div
+                    className={`w-full rounded-t transition-all ${
+                      point.revenue > 0
+                        ? "min-h-[4px] bg-emerald-500/85 group-hover:bg-emerald-600"
+                        : "h-[2px] bg-zinc-200"
+                    }`}
+                    style={point.revenue > 0 ? { height: `${pct}%` } : undefined}
+                    title={`${point.date}: ${money(point.revenue)} (${point.orders} orders)`}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
-      ))}
+
+        <div className="flex items-center gap-1.5 px-2 pt-1.5">
+          {series.map((point) => (
+            <div
+              key={`${point.date}-lbl`}
+              className="min-w-9 flex-1 text-center text-[10px] tabular-nums text-muted-foreground"
+            >
+              {point.date.slice(5)}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
