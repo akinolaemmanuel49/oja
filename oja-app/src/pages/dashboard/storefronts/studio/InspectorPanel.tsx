@@ -851,6 +851,19 @@ function PropsEditor({
     case "newsletter":
       return (
         <div className="space-y-2.5">
+          <ToggleRow
+            label="Collect First & Last Name"
+            checked={Boolean(node.props.collectNames ?? false)}
+            onChange={(v) => onUpdateProps({ collectNames: v })}
+          />
+          <Field label="Success Message">
+            <Input
+              value={String(node.props.successMessage ?? "")}
+              placeholder="Thanks for subscribing!"
+              onChange={(e) => onUpdateProps({ successMessage: e.target.value })}
+              className="h-8 text-xs"
+            />
+          </Field>
           <Field label="Heading">
             <Input
               value={String(node.props.title ?? "")}

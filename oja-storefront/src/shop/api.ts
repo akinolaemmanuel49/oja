@@ -122,11 +122,17 @@ export async function clearCart(storefrontId: string): Promise<CartOut> {
 export async function checkoutOrder(
   storefrontId: string,
   guest?: { email: string; name?: string },
+  discountCode?: string,
 ): Promise<CheckoutResult> {
   const { data } = await apiClient.post<CheckoutResult>(
     "/orders/checkout",
     guest ?? null,
-    { params: { storefront_id: storefrontId } },
+    {
+      params: {
+        storefront_id: storefrontId,
+        discount_code: discountCode?.trim() || undefined,
+      },
+    },
   );
   return data;
 }
@@ -145,5 +151,79 @@ export async function fetchOrders(storefrontId: string): Promise<OrderOut[]> {
 
 export async function fetchAllOrders(): Promise<OrderOut[]> {
   const { data } = await apiClient.get<OrderOut[]>("/orders/all");
+  return data;
+}
+export async function subscribeToMailingList(input: {
+  storefrontId: string;
+  email: string;
+  firstName?: string;
+  lastName?: string;
+  source?: string;
+}) {
+  const { data } = await apiClient.post("/mailing/subscribe", {
+    storefront_id: input.storefrontId,
+    email: input.email,
+    first_name: input.firstName,
+    last_name: input.lastName,
+    source: input.source ?? "newsletter",
+  });
+  return data;
+}
+
+export async function trackAnalyticsEvent(input: {
+  storefrontId: string;
+  eventType: string;
+  productId?: string | null;
+  sessionId?: string;
+  metadata?: Record<string, unknown>;
+}) {
+  await apiClient.post("/analytics/events", {
+    storefront_id: input.storefrontId,
+    event_type: input.eventType,
+    product_id: input.productId ?? undefined,
+    session_id: input.sessionId,
+    metadata: input.metadata ?? {},
+  });
+}
+
+export async function validateDiscount(input: {
+  storefrontId: string;
+  code: string;
+  subtotal: number;
+}) {
+  const { data } = await apiClient.post<{
+    valid: boolean;
+    code: string;
+    discount_type: string;
+    discount_amount: number;
+    total: number;
+    message: string;
+    kind: string;
+  }>("/promotions/validate", {
+    storefront_id: input.storefrontId,
+    code: input.code,
+    subtotal: input.subtotal,
+  });
+  return data;
+}
+
+export async function fetchRecommendations(input: {
+  storefrontId: string;
+  productId: string;
+  limit?: number;
+}) {
+  const { data } = await apiClient.get<
+    Array<{
+      product_id: string;
+      product_name: string;
+      main_image_url?: string | null;
+      base_price?: number | null;
+      product_type?: string;
+      score: number;
+      basis: string;
+    }>
+  >(`/analytics/public/recommendations/${input.productId}`, {
+    params: { storefront_id: input.storefrontId, limit: input.limit ?? 8 },
+  });
   return data;
 }

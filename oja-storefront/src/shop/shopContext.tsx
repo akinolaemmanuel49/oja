@@ -161,10 +161,13 @@ export function ShopProvider({ storefrontSlug, children }: ShopProviderProps) {
   }, [refreshCart]);
 
   const placeOrder = useCallback(
-    async (guest?: { email: string; name?: string }) => {
+    async (
+      guest?: { email: string; name?: string },
+      discountCode?: string,
+    ) => {
       if (!storefrontId) return;
       try {
-        const result = await checkoutOrder(storefrontId, guest);
+        const result = await checkoutOrder(storefrontId, guest, discountCode);
 
         if (result.authorization_url) {
           window.location.href = result.authorization_url;

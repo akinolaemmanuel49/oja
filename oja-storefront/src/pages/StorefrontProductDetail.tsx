@@ -1,4 +1,6 @@
 import { useParams, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Sparkles } from "lucide-react";
 import { useStorefrontPage } from "@/hooks/useStorefrontPage";
 import { StorefrontProvider } from "@/contexts/StorefrontContext";
 import { StorefrontRenderer } from "@/components/StorefrontRenderer";
@@ -7,6 +9,70 @@ import { StorefrontError } from "@/components/StorefrontError";
 import { SEO } from "@/components/SEO";
 import { ProductSchema, BreadcrumbSchema } from "@/components/StructuredData";
 import { getStorefrontUrl } from "@/utils/subdomain";
+import { useStorefront } from "@/hooks/useStorefront";
+import { fetchRecommendations } from "@/shop/api";
+
+
+function ProductRecommendations({
+  storefrontId,
+  productId,
+}: {
+  storefrontId: string;
+  productId: string;
+}) {
+  const navigate = useNavigate();
+  const { getProductPath } = useStorefront();
+  const { data = [] } = useQuery({
+    queryKey: ["product-recommendations", storefrontId, productId],
+    queryFn: () =>
+      fetchRecommendations({ storefrontId, productId, limit: 6 }),
+    enabled: Boolean(storefrontId && productId),
+    retry: false,
+  });
+
+  if (data.length === 0) return null;
+
+  return (
+    <section className="mx-auto max-w-6xl px-4 py-12">
+      <div className="mb-5 flex items-center gap-2">
+        <Sparkles className="h-5 w-5 text-emerald-600" />
+        <h2 className="text-xl font-semibold text-gray-900">
+          You may also like
+        </h2>
+      </div>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
+        {data.map((item) => (
+          <button
+            key={item.product_id}
+            type="button"
+            onClick={() => navigate(getProductPath(item.product_id))}
+            className="group rounded-lg border border-gray-200 bg-white p-2 text-left transition-shadow hover:shadow-md"
+          >
+            <div className="aspect-square overflow-hidden rounded bg-gray-100">
+              {item.main_image_url ? (
+                <img
+                  src={item.main_image_url}
+                  alt={item.product_name}
+                  className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center text-gray-300">—</div>
+              )}
+            </div>
+            <p className="mt-2 line-clamp-2 text-sm font-medium text-gray-900">
+              {item.product_name}
+            </p>
+            {item.base_price != null && (
+              <p className="mt-1 text-sm font-semibold text-emerald-700">
+                ₦{item.base_price.toLocaleString()}
+              </p>
+            )}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 interface StorefrontProductDetailProps {
   storefrontSlug: string;
@@ -158,6 +224,12 @@ export default function StorefrontProductDetail({
           storefrontProducts={products}
           currentProduct={currentProduct!}
         />
+        {currentProduct && (
+          <ProductRecommendations
+            storefrontId={storefront.id}
+            productId={currentProduct.product_id}
+          />
+        )}
       </StorefrontProvider>
     </>
   );

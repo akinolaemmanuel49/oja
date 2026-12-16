@@ -147,6 +147,18 @@ export const WIDGET_PARTS: Partial<Record<NodeType, WidgetPartSpec[]>> = {
       controls: ["color", "fontSize"],
     },
     {
+      key: "firstName",
+      label: "First Name Input",
+      description: "Optional first name field when name collection is enabled",
+      controls: ["backgroundColor", "color", "borderColor", "borderRadius"],
+    },
+    {
+      key: "lastName",
+      label: "Last Name Input",
+      description: "Optional last name field when name collection is enabled",
+      controls: ["backgroundColor", "color", "borderColor", "borderRadius"],
+    },
+    {
       key: "input",
       label: "Email Input",
       description: "Email input surface and radius",

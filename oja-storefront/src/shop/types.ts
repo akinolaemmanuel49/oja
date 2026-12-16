@@ -104,7 +104,10 @@ export interface ShopContextValue {
   removeItem: (itemId: string) => Promise<void>;
   clearCart: () => Promise<void>;
   signOut: () => Promise<void>;
-  placeOrder: (guest?: { email: string; name?: string }) => Promise<void>;
+  placeOrder: (
+    guest?: { email: string; name?: string },
+    discountCode?: string,
+  ) => Promise<void>;
   }
 
 export interface ShopProviderProps {
