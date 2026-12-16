@@ -88,6 +88,7 @@ export interface CanvasNode {
   hidden?: boolean;
   props: Record<string, unknown>;
   style: NodeStyle;
+  partStyles?: Record<string, Partial<NodeStyle>>;
   responsive?: {
     tablet?: Partial<NodeStyle>;
     mobile?: Partial<NodeStyle>;
@@ -122,6 +123,9 @@ export interface StorefrontPage {
   meta: {
     title: string;
     description?: string;
+    ogImage?: string;
+    keywords?: string[];
+    noIndex?: boolean;
   };
   root: CanvasNode;
 }
@@ -203,9 +207,17 @@ export interface StudioEditorBridge {
   activeRegion: CanvasRegion;
   breakpoint: Breakpoint;
   selectedNodeId: string | null;
+  selectedPartKey?: string | null;
   hoveredNodeId: string | null;
+  hoveredPartKey?: string | null;
   onSelectNode: (nodeId: string | null, region: CanvasRegion) => void;
+  onSelectPart?: (
+    nodeId: string,
+    partKey: string | null,
+    region: CanvasRegion,
+  ) => void;
   onHoverNode: (nodeId: string | null) => void;
+  onHoverPart?: (nodeId: string, partKey: string | null) => void;
   onCommitInlineText: (nodeId: string, region: CanvasRegion, nextText: string) => void;
   onDuplicateNode: (nodeId: string, region: CanvasRegion) => void;
   onDeleteNode: (nodeId: string, region: CanvasRegion) => void;

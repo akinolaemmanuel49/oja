@@ -7,7 +7,8 @@ Handles creation, listing and management of customer-facing storefronts:
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
+from xml.sax.saxutils import escape
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -438,3 +439,108 @@ async def get_design_config_service(
     if row:
         return row.get("design_config")
     return None
+
+
+GET_PUBLIC_SITEMAP_PRODUCTS_QUERY = text("""
+    SELECT sp.product_id
+    FROM storefront_products sp
+    WHERE sp.storefront_id = :storefront_id
+      AND sp.is_visible = TRUE
+    ORDER BY sp.display_order ASC, sp.product_id ASC
+    LIMIT 1000
+""")
+
+
+def build_storefront_sitemap_xml(
+    store_base_url: str,
+    design_config: Optional[Dict[str, Any]],
+    product_ids: List[str],
+) -> str:
+    """Build an XML sitemap for an individual storefront."""
+    base = store_base_url.rstrip("/")
+    entries: List[tuple[str, str, str]] = [
+        (f"{base}/", "daily", "1.0"),
+        (f"{base}/products", "daily", "0.9"),
+    ]
+    seen = {f"{base}/", f"{base}/products"}
+
+    pages = (
+        design_config.get("pages", [])
+        if isinstance(design_config, dict)
+        else []
+    )
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        meta = page.get("meta") if isinstance(page.get("meta"), dict) else {}
+        if meta.get("noIndex") is True:
+            continue
+        kind = page.get("kind")
+        if kind in ("home", "products", "product_detail"):
+            continue
+        raw_slug = str(page.get("slug") or "").strip()
+        if not raw_slug or raw_slug == "/":
+            continue
+        slug_path = raw_slug if raw_slug.startswith("/") else f"/{raw_slug}"
+        url = f"{base}{slug_path}"
+        if url not in seen:
+            seen.add(url)
+            entries.append((url, "weekly", "0.7"))
+
+    for pid in product_ids:
+        pid_str = str(pid).strip()
+        if not pid_str:
+            continue
+        url = f"{base}/products/{pid_str}"
+        if url not in seen:
+            seen.add(url)
+            entries.append((url, "weekly", "0.8"))
+
+    url_nodes = "\n".join(
+        f"  <url>\n"
+        f"    <loc>{escape(loc)}</loc>\n"
+        f"    <changefreq>{changefreq}</changefreq>\n"
+        f"    <priority>{priority}</priority>\n"
+        f"  </url>"
+        for loc, changefreq, priority in entries
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{url_nodes}\n"
+        "</urlset>\n"
+    )
+
+
+def build_storefront_robots_txt(sitemap_url: str) -> str:
+    """Build a robots.txt payload for an individual storefront."""
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /payment-callback\n"
+        f"Sitemap: {sitemap_url}\n"
+    )
+
+
+async def get_storefront_seo_data_service(
+    db: AsyncSession, storefront_slug: str
+) -> Optional[Dict[str, Any]]:
+    """Fetch active storefront metadata and visible product IDs for SEO endpoints."""
+    res = await db.execute(GET_STOREFRONT_BY_SLUG_QUERY, {"slug": storefront_slug})
+    storefront = res.mappings().first()
+    if (
+        not storefront
+        or storefront.get("status") != "active"
+        or storefront.get("deleted_at") is not None
+    ):
+        return None
+
+    prod_res = await db.execute(
+        GET_PUBLIC_SITEMAP_PRODUCTS_QUERY,
+        {"storefront_id": storefront["id"]},
+    )
+    product_ids = [str(row["product_id"]) for row in prod_res.mappings().all()]
+    return {
+        "storefront": dict(storefront),
+        "product_ids": product_ids,
+    }

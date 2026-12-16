@@ -81,6 +81,7 @@ interface ProductSchemaProps {
   description: string;
   url: string;
   image?: string;
+  sku?: string;
   price: number;
   priceCurrency?: string;
   availability?: string;
@@ -92,6 +93,7 @@ export function ProductSchema({
   description,
   url,
   image,
+  sku,
   price,
   priceCurrency = "NGN",
   availability = "https://schema.org/InStock",
@@ -106,6 +108,7 @@ export function ProductSchema({
         description,
         url,
         ...(image ? { image } : {}),
+        ...(sku ? { sku } : {}),
         ...(brand ? { brand: { "@type": "Brand", name: brand } } : {}),
         offers: {
           "@type": "Offer",

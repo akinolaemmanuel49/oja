@@ -60,6 +60,7 @@ import type {
   ThemeTokens,
 } from "./types";
 import { findNode, isContainerType, resolveNodeStyle } from "./tree";
+import { findWidgetPart } from "./widgetParts";
 
 // ============================================================================
 // CONTEXTS
@@ -480,6 +481,75 @@ interface BoxRect {
   height: number;
 }
 
+function resolvePartCss(
+  node: CanvasNode,
+  partKey: string,
+  defaults?: CSSProperties,
+): CSSProperties {
+  const partStyle = node.partStyles?.[partKey];
+  if (!partStyle) return defaults ?? {};
+  return {
+    ...(defaults ?? {}),
+    ...toCssStyle(partStyle as NodeStyle),
+  };
+}
+
+function partStudioAttrs(
+  node: CanvasNode,
+  region: CanvasRegion,
+  partKey: string,
+  partLabel: string,
+  editor?: StudioEditorBridge,
+) {
+  if (!editor) return {};
+  return {
+    "data-studio-node-id": node.id,
+    "data-studio-region": region,
+    "data-studio-part-key": partKey,
+    "data-studio-part-name": partLabel,
+    onClick: (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (editor.onSelectPart) {
+        editor.onSelectPart(node.id, partKey, region);
+      } else {
+        editor.onSelectNode(node.id, region);
+      }
+    },
+    onMouseEnter: (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (editor.onHoverPart) {
+        editor.onHoverPart(node.id, partKey);
+      } else {
+        editor.onHoverNode(node.id);
+      }
+    },
+    onMouseLeave: (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (editor.hoveredNodeId === node.id && editor.hoveredPartKey === partKey) {
+        editor.onHoverPart?.(node.id, null);
+      }
+    },
+  };
+}
+
+function measureStudioPartRect(
+  rootEl: HTMLElement | null,
+  nodeId: string | null | undefined,
+  partKey: string | null | undefined,
+  region: CanvasRegion,
+): BoxRect | null {
+  if (!rootEl || !nodeId || !partKey) return null;
+  const escapedId = nodeId.replace(/"/g, '\\"');
+  const escapedPart = partKey.replace(/"/g, '\\"');
+  const el = rootEl.querySelector<HTMLElement>(
+    `[data-studio-node-id="${escapedId}"][data-studio-part-key="${escapedPart}"][data-studio-region="${region}"]`,
+  );
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return null;
+  return { top: r.top, left: r.left, width: r.width, height: r.height };
+}
+
 function measureStudioNodeRect(
   rootEl: HTMLElement | null,
   nodeId: string | null | undefined,
@@ -517,6 +587,15 @@ function StudioOverlayPortal({
 
   const syncRects = useCallback(() => {
     const rootEl = canvasRootRef.current;
+    const hoveredPartRect =
+      editor.hoveredNodeId && editor.hoveredPartKey
+        ? measureStudioPartRect(
+            rootEl,
+            editor.hoveredNodeId,
+            editor.hoveredPartKey,
+            editor.activeRegion,
+          )
+        : null;
     const hoveredEl =
       editor.hoveredNodeId && rootEl
         ? rootEl.querySelector<HTMLElement>(
@@ -524,21 +603,33 @@ function StudioOverlayPortal({
           )
         : null;
     const hRect = hoveredEl ? hoveredEl.getBoundingClientRect() : null;
+    const selectedPartRect =
+      editor.selectedNodeId && editor.selectedPartKey
+        ? measureStudioPartRect(
+            rootEl,
+            editor.selectedNodeId,
+            editor.selectedPartKey,
+            editor.activeRegion,
+          )
+        : null;
     setRects({
-      selected: measureStudioNodeRect(
-        rootEl,
-        editor.selectedNodeId,
-        editor.activeRegion,
-      ),
+      selected:
+        selectedPartRect ??
+        measureStudioNodeRect(
+          rootEl,
+          editor.selectedNodeId,
+          editor.activeRegion,
+        ),
       hovered:
-        hRect && (hRect.width > 0 || hRect.height > 0)
+        hoveredPartRect ??
+        (hRect && (hRect.width > 0 || hRect.height > 0)
           ? {
               top: hRect.top,
               left: hRect.left,
               width: hRect.width,
               height: hRect.height,
             }
-          : null,
+          : null),
       drop: dropIndicator
         ? measureStudioNodeRect(
             rootEl,
@@ -550,8 +641,10 @@ function StudioOverlayPortal({
   }, [
     canvasRootRef,
     editor.selectedNodeId,
+    editor.selectedPartKey,
     editor.activeRegion,
     editor.hoveredNodeId,
+    editor.hoveredPartKey,
     dropIndicator,
   ]);
 
@@ -594,13 +687,30 @@ function StudioOverlayPortal({
     selectedNode && selectedNode.id === regionRoot.id,
   );
 
+  const selectedPartSpec =
+    selectedNode && editor.selectedPartKey
+      ? findWidgetPart(selectedNode.type, editor.selectedPartKey)
+      : undefined;
+  const isPartSelected = Boolean(selectedNode && selectedPartSpec);
+
   const hoveredEl =
     editor.hoveredNodeId && canvasRootRef.current
-      ? canvasRootRef.current.querySelector<HTMLElement>(
-          `[data-studio-node-id="${editor.hoveredNodeId.replace(/"/g, '\\"')}"]`,
-        )
+      ? editor.hoveredPartKey
+        ? canvasRootRef.current.querySelector<HTMLElement>(
+            `[data-studio-node-id="${editor.hoveredNodeId.replace(/"/g, '\\"')}"][data-studio-part-key="${editor.hoveredPartKey.replace(/"/g, '\\"')}"]`,
+          )
+        : canvasRootRef.current.querySelector<HTMLElement>(
+            `[data-studio-node-id="${editor.hoveredNodeId.replace(/"/g, '\\"')}"]`,
+          )
       : null;
-  const hoveredName = hoveredEl?.getAttribute("data-studio-name") ?? "";
+  const hoveredName =
+    hoveredEl?.getAttribute("data-studio-part-name") ??
+    hoveredEl?.getAttribute("data-studio-name") ??
+    "";
+
+  const isHoverSameAsSelection =
+    editor.hoveredNodeId === editor.selectedNodeId &&
+    (editor.hoveredPartKey ?? null) === (editor.selectedPartKey ?? null);
 
   const toolbarTop = rects.selected
     ? rects.selected.top >= 42
@@ -620,7 +730,7 @@ function StudioOverlayPortal({
       {!dropIndicator &&
         rects.hovered &&
         editor.hoveredNodeId &&
-        editor.hoveredNodeId !== editor.selectedNodeId && (
+        !isHoverSameAsSelection && (
           <div
             style={{
               top: rects.hovered.top,
@@ -690,10 +800,27 @@ function StudioOverlayPortal({
             className="fixed pointer-events-auto flex items-center gap-0.5 rounded bg-blue-600 px-1.5 py-0.5 text-[11px] font-medium text-white shadow-lg whitespace-nowrap"
           >
             <GripVertical className="h-3 w-3 opacity-75" />
-            <span className="px-1 font-semibold max-w-[140px] truncate">
-              {selectedNode.name}
+            <span className="px-1 font-semibold max-w-[180px] truncate">
+              {isPartSelected
+                ? `${selectedNode.name} › ${selectedPartSpec!.label}`
+                : selectedNode.name}
             </span>
-            {!isSelectedRoot && (
+            {isPartSelected ? (
+              <button
+                type="button"
+                onClick={() =>
+                  editor.onSelectPart?.(
+                    selectedNode.id,
+                    null,
+                    editor.activeRegion,
+                  )
+                }
+                title="Select parent widget"
+                className="rounded p-0.5 hover:bg-blue-500"
+              >
+                <CornerLeftUp className="h-3 w-3" />
+              </button>
+            ) : !isSelectedRoot ? (
               <>
                 <button
                   type="button"
@@ -750,7 +877,7 @@ function StudioOverlayPortal({
                   <Trash2 className="h-3 w-3" />
                 </button>
               </>
-            )}
+            ) : null}
           </div>
         </>
       )}
@@ -1236,7 +1363,7 @@ function NodeRenderer({
   // Commerce & Global Widgets
   return (
     <div style={cssStyle} className={cn("w-full", studioClass)} {...studioAttrs}>
-      <CommerceWidgetRenderer node={node} />
+      <CommerceWidgetRenderer node={node} region={region} />
     </div>
   );
 }
@@ -1245,35 +1372,41 @@ function NodeRenderer({
 // COMMERCE WIDGETS
 // ============================================================================
 
-function CommerceWidgetRenderer({ node }: { node: CanvasNode }) {
+function CommerceWidgetRenderer({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
   switch (node.type) {
     case "navbar":
-      return <NavbarWidget node={node} />;
+      return <NavbarWidget node={node} region={region} />;
     case "footer":
-      return <FooterWidget node={node} />;
+      return <FooterWidget node={node} region={region} />;
     case "product_grid":
-      return <ProductGridWidget node={node} />;
+      return <ProductGridWidget node={node} region={region} />;
     case "product_carousel":
-      return <ProductCarouselWidget node={node} />;
+      return <ProductCarouselWidget node={node} region={region} />;
     case "product_filters":
-      return <ProductFiltersWidget node={node} />;
+      return <ProductFiltersWidget node={node} region={region} />;
     case "product_gallery":
-      return <ProductGalleryWidget node={node} />;
+      return <ProductGalleryWidget node={node} region={region} />;
     case "product_buy_box":
-      return <ProductBuyBoxWidget node={node} />;
+      return <ProductBuyBoxWidget node={node} region={region} />;
     case "product_tabs":
-      return <ProductTabsWidget node={node} />;
+      return <ProductTabsWidget node={node} region={region} />;
     case "related_products":
-      return <RelatedProductsWidget node={node} />;
+      return <RelatedProductsWidget node={node} region={region} />;
     case "newsletter":
-      return <NewsletterWidget node={node} />;
+      return <NewsletterWidget node={node} region={region} />;
     default:
       return null;
   }
 }
 
-function NavbarWidget({ node }: { node: CanvasNode }) {
-  const { adapter, theme, design, breakpoint } = useRuntime();
+function NavbarWidget({ node, region }: { node: CanvasNode; region: CanvasRegion }) {
+  const { adapter, theme, design, breakpoint, editor } = useRuntime();
   const [mobileOpen, setMobileOpen] = useState(false);
   const isMobile = breakpoint === "mobile";
 
@@ -1310,18 +1443,26 @@ function NavbarWidget({ node }: { node: CanvasNode }) {
             "font-bold tracking-tight truncate",
             isMobile ? "text-base" : "text-lg",
           )}
-          style={{ fontFamily: theme.fonts.heading }}
+          style={resolvePartCss(node, "brand", { fontFamily: theme.fonts.heading })}
+          {...partStudioAttrs(node, region, "brand", "Brand Wordmark", editor)}
         >
           {brandName}
         </button>
 
         {!isMobile && (
-          <nav className="flex items-center gap-7">
+          <nav
+            className="flex items-center gap-7"
+            style={resolvePartCss(node, "links")}
+            {...partStudioAttrs(node, region, "links", "Nav Links", editor)}
+          >
             {links.map((link, idx) => (
               <button
                 key={`${link.href}-${idx}`}
                 type="button"
-                onClick={() => go(link.href)}
+                onClick={() => {
+                  if (adapter.mode === "studio") return;
+                  go(link.href);
+                }}
                 className="text-sm font-medium opacity-75 hover:opacity-100 transition-opacity"
               >
                 {link.label}
@@ -1330,7 +1471,11 @@ function NavbarWidget({ node }: { node: CanvasNode }) {
           </nav>
         )}
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div
+          className="flex items-center gap-1.5 shrink-0"
+          style={resolvePartCss(node, "actions")}
+          {...partStudioAttrs(node, region, "actions", "Account & Cart", editor)}
+        >
           {showAccount && (
             <Button
               type="button"
@@ -1402,8 +1547,8 @@ function NavbarWidget({ node }: { node: CanvasNode }) {
   );
 }
 
-function FooterWidget({ node }: { node: CanvasNode }) {
-  const { adapter, theme, design, breakpoint } = useRuntime();
+function FooterWidget({ node, region }: { node: CanvasNode; region: CanvasRegion }) {
+  const { adapter, theme, design, breakpoint, editor } = useRuntime();
   const isMobile = breakpoint === "mobile";
   const isTablet = breakpoint === "tablet";
   const brandName = String(node.props.brandName ?? design.storefrontName ?? "Store");
@@ -1435,14 +1580,16 @@ function FooterWidget({ node }: { node: CanvasNode }) {
           <div className={cn("space-y-2", !isMobile && !isTablet && "col-span-2")}>
             <div
               className="text-lg font-bold tracking-tight"
-              style={{ fontFamily: theme.fonts.heading }}
+              style={resolvePartCss(node, "brand", { fontFamily: theme.fonts.heading })}
+              {...partStudioAttrs(node, region, "brand", "Brand Heading", editor)}
             >
               {brandName}
             </div>
             {tagline && (
               <p
                 className="text-sm max-w-sm"
-                style={{ color: theme.colors.textMuted }}
+                style={resolvePartCss(node, "tagline", { color: theme.colors.textMuted })}
+                {...partStudioAttrs(node, region, "tagline", "Tagline", editor)}
               >
                 {tagline}
               </p>
@@ -1454,7 +1601,11 @@ function FooterWidget({ node }: { node: CanvasNode }) {
               <div className="text-xs font-semibold uppercase tracking-wider opacity-70">
                 {col.title}
               </div>
-              <ul className="space-y-2 text-sm">
+              <ul
+                className="space-y-2 text-sm"
+                style={resolvePartCss(node, "links")}
+                {...partStudioAttrs(node, region, "links", "Footer Links", editor)}
+              >
                 {col.links.map((link, lIdx) => (
                   <li key={lIdx}>
                     <button
@@ -1480,10 +1631,11 @@ function FooterWidget({ node }: { node: CanvasNode }) {
             "border-t pt-5 flex items-center justify-between gap-2 text-xs",
             isMobile ? "flex-col text-center" : "flex-row",
           )}
-          style={{
+          style={resolvePartCss(node, "copyright", {
             borderColor: theme.colors.border,
             color: theme.colors.textMuted,
-          }}
+          })}
+          {...partStudioAttrs(node, region, "copyright", "Copyright Bar", editor)}
         >
           <span>{copyright}</span>
           <span>Powered by Ọjà</span>
@@ -1493,7 +1645,13 @@ function FooterWidget({ node }: { node: CanvasNode }) {
   );
 }
 
-function ProductGridWidget({ node }: { node: CanvasNode }) {
+function ProductGridWidget({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
   const { products, breakpoint, theme } = useRuntime();
   const columns = Number(node.props.columns ?? 4);
   const limit = Number(node.props.limit ?? 8);
@@ -1543,6 +1701,8 @@ function ProductGridWidget({ node }: { node: CanvasNode }) {
             transition={{ delay: i * 0.03, duration: 0.25 }}
           >
             <ProductCard
+              node={node}
+              region={region}
               product={product}
               showPrice={showPrice}
               showVariantCount={showVariantCount}
@@ -1581,7 +1741,13 @@ function ProductGridWidget({ node }: { node: CanvasNode }) {
   );
 }
 
-function ProductCarouselWidget({ node }: { node: CanvasNode }) {
+function ProductCarouselWidget({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
   const { products, breakpoint } = useRuntime();
   const limit = Number(node.props.limit ?? 8);
   const showPrice = node.props.showPrice !== false;
@@ -1598,6 +1764,8 @@ function ProductCarouselWidget({ node }: { node: CanvasNode }) {
       {visible.map((product) => (
         <div key={product.product_id} className={cn("shrink-0 snap-start", cardWidthClass)}>
           <ProductCard
+            node={node}
+            region={region}
             product={product}
             showPrice={showPrice}
             showVariantCount
@@ -1610,17 +1778,21 @@ function ProductCarouselWidget({ node }: { node: CanvasNode }) {
 }
 
 function ProductCard({
+  node,
+  region,
   product,
   showPrice,
   showVariantCount,
   cardStyle,
 }: {
+  node: CanvasNode;
+  region: CanvasRegion;
   product: StorefrontProductLike;
   showPrice: boolean;
   showVariantCount: boolean;
   cardStyle: "minimal" | "bordered" | "shadow";
 }) {
-  const { adapter, theme, breakpoint } = useRuntime();
+  const { adapter, theme, breakpoint, editor } = useRuntime();
   const isMobile = breakpoint === "mobile";
   const hasVariants =
     product.product_type === "variable" &&
@@ -1651,14 +1823,18 @@ function ProductCard({
         cardStyle === "bordered" && "border hover:shadow-sm",
         cardStyle === "shadow" && "border shadow-sm hover:shadow-md",
       )}
-      style={{
+      style={resolvePartCss(node, "card", {
         borderRadius: theme.radius,
         borderColor: theme.colors.border,
-      }}
+      })}
+      {...partStudioAttrs(node, region, "card", "Product Card", editor)}
     >
       <div
         className="relative aspect-square overflow-hidden"
-        style={{ backgroundColor: theme.colors.surface }}
+        style={resolvePartCss(node, "image", {
+          backgroundColor: theme.colors.surface,
+        })}
+        {...partStudioAttrs(node, region, "image", "Product Image", editor)}
       >
         {imgUrl ? (
           <img
@@ -1673,7 +1849,11 @@ function ProductCard({
           </div>
         )}
         {hasVariants && showVariantCount && (
-          <span className="absolute bottom-2 left-2 rounded-full bg-white/90 backdrop-blur-xs px-2 py-0.5 text-[10px] font-medium text-zinc-900 shadow-xs">
+          <span
+            className="absolute bottom-2 left-2 rounded-full bg-white/90 backdrop-blur-xs px-2 py-0.5 text-[10px] font-medium text-zinc-900 shadow-xs"
+            style={resolvePartCss(node, "badge")}
+            {...partStudioAttrs(node, region, "badge", "Variant Badge", editor)}
+          >
             {product.variants!.length} options
           </span>
         )}
@@ -1690,7 +1870,8 @@ function ProductCard({
             "font-medium leading-snug line-clamp-2",
             isMobile ? "text-xs" : "text-sm",
           )}
-          style={{ color: theme.colors.text }}
+          style={resolvePartCss(node, "title", { color: theme.colors.text })}
+          {...partStudioAttrs(node, region, "title", "Product Title", editor)}
         >
           {product.product_name}
         </h3>
@@ -1700,7 +1881,8 @@ function ProductCard({
               "mt-1.5 font-semibold tabular-nums",
               isMobile ? "text-xs" : "text-sm",
             )}
-            style={{ color: theme.colors.primary }}
+            style={resolvePartCss(node, "price", { color: theme.colors.primary })}
+            {...partStudioAttrs(node, region, "price", "Product Price", editor)}
           >
             {hasVariants && minP != null && maxP != null
               ? minP === maxP
@@ -1714,9 +1896,15 @@ function ProductCard({
   );
 }
 
-function ProductFiltersWidget({ node }: { node: CanvasNode }) {
+function ProductFiltersWidget({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
   const { filters, updateFilters, priceMin, priceMax } = useFilters();
-  const { theme, breakpoint } = useRuntime();
+  const { theme, breakpoint, editor } = useRuntime();
   const isMobile = breakpoint === "mobile";
   const showSearch = node.props.showSearch !== false;
   const showPriceFilter = node.props.showPriceFilter !== false;
@@ -1742,6 +1930,8 @@ function ProductFiltersWidget({ node }: { node: CanvasNode }) {
           onChange={(e) => updateFilters({ search: e.target.value })}
           placeholder="Search products or SKU..."
           className={cn("bg-white", isMobile ? "w-full" : "w-56")}
+          style={resolvePartCss(node, "search")}
+          {...partStudioAttrs(node, region, "search", "Search Input", editor)}
         />
       )}
 
@@ -1750,6 +1940,14 @@ function ProductFiltersWidget({ node }: { node: CanvasNode }) {
           className={cn(
             "inline-flex rounded-lg border bg-white p-0.5",
             isMobile && "w-full",
+          )}
+          style={resolvePartCss(node, "typeToggle")}
+          {...partStudioAttrs(
+            node,
+            region,
+            "typeToggle",
+            "Type Filter Tabs",
+            editor,
           )}
         >
           {(["all", "simple", "variable"] as const).map((t) => (
@@ -1810,29 +2008,33 @@ function ProductFiltersWidget({ node }: { node: CanvasNode }) {
       )}
 
       {showSort && (
-        <Select
-          value={filters.sortOrder}
-          onValueChange={(value) =>
-            updateFilters({ sortOrder: value as ProductSortOrder })
-          }
+        <div
+          className={isMobile ? "w-full" : "w-48"}
+          style={resolvePartCss(node, "sort")}
+          {...partStudioAttrs(node, region, "sort", "Sort Dropdown", editor)}
         >
-          <SelectTrigger
-            className={cn("bg-white", isMobile ? "w-full" : "w-48")}
+          <Select
+            value={filters.sortOrder}
+            onValueChange={(value) =>
+              updateFilters({ sortOrder: value as ProductSortOrder })
+            }
           >
-            <span className="flex items-center gap-2">
-              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-              <SelectValue />
-            </span>
-          </SelectTrigger>
-          <SelectContent className="bg-white">
-            <SelectItem value="newest_first">Newest First</SelectItem>
-            <SelectItem value="oldest_first">Oldest First</SelectItem>
-            <SelectItem value="price_low_high">Price: Low to High</SelectItem>
-            <SelectItem value="price_high_low">Price: High to Low</SelectItem>
-            <SelectItem value="name_a_z">Name: A–Z</SelectItem>
-            <SelectItem value="name_z_a">Name: Z–A</SelectItem>
-          </SelectContent>
-        </Select>
+            <SelectTrigger className="bg-white w-full">
+              <span className="flex items-center gap-2">
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <SelectValue />
+              </span>
+            </SelectTrigger>
+            <SelectContent className="bg-white">
+              <SelectItem value="newest_first">Newest First</SelectItem>
+              <SelectItem value="oldest_first">Oldest First</SelectItem>
+              <SelectItem value="price_low_high">Price: Low to High</SelectItem>
+              <SelectItem value="price_high_low">Price: High to Low</SelectItem>
+              <SelectItem value="name_a_z">Name: A–Z</SelectItem>
+              <SelectItem value="name_z_a">Name: Z–A</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       )}
     </div>
   );
@@ -1850,9 +2052,15 @@ function collectImages(
   return out;
 }
 
-function ProductGalleryWidget({ node }: { node: CanvasNode }) {
+function ProductGalleryWidget({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
   const { product, selectedVariantId } = useProductDetail();
-  const { theme } = useRuntime();
+  const { theme, editor } = useRuntime();
   const [idx, setIdx] = useState(0);
   const [lightbox, setLightbox] = useState(false);
 
@@ -1910,11 +2118,12 @@ function ProductGalleryWidget({ node }: { node: CanvasNode }) {
           aspectClass,
           "relative overflow-hidden border",
         )}
-        style={{
+        style={resolvePartCss(node, "mainImage", {
           borderRadius: theme.radius,
           backgroundColor: theme.colors.surface,
           borderColor: theme.colors.border,
-        }}
+        })}
+        {...partStudioAttrs(node, region, "mainImage", "Main Image", editor)}
       >
         <img
           src={images[idx]}
@@ -1972,7 +2181,10 @@ function ProductGalleryWidget({ node }: { node: CanvasNode }) {
                   ? "border-zinc-900 opacity-100"
                   : "border-transparent opacity-55 hover:opacity-100",
               )}
-              style={{ borderRadius: theme.radius }}
+              style={resolvePartCss(node, "thumbnail", {
+                borderRadius: theme.radius,
+              })}
+              {...partStudioAttrs(node, region, "thumbnail", "Thumbnails", editor)}
             >
               <img src={url} alt="" className="h-full w-full object-cover" />
             </button>
@@ -2058,9 +2270,15 @@ function pickBestVariant(
   );
 }
 
-function ProductBuyBoxWidget({ node }: { node: CanvasNode }) {
+function ProductBuyBoxWidget({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
   const { product, selectedVariantId, setSelectedVariantId } = useProductDetail();
-  const { adapter, theme, breakpoint } = useRuntime();
+  const { adapter, theme, breakpoint, editor } = useRuntime();
   const isMobile = breakpoint === "mobile";
   const [qty, setQty] = useState(1);
 
@@ -2104,7 +2322,8 @@ function ProductBuyBoxWidget({ node }: { node: CanvasNode }) {
             "font-bold tracking-tight",
             isMobile ? "text-xl" : "text-3xl",
           )}
-          style={{ fontFamily: theme.fonts.heading }}
+          style={resolvePartCss(node, "title", { fontFamily: theme.fonts.heading })}
+          {...partStudioAttrs(node, region, "title", "Product Title", editor)}
         >
           {product.product_name}
         </h1>
@@ -2119,7 +2338,8 @@ function ProductBuyBoxWidget({ node }: { node: CanvasNode }) {
         {displayPrice != null && (
           <p
             className="pt-1 text-2xl font-bold tabular-nums"
-            style={{ color: theme.colors.primary }}
+            style={resolvePartCss(node, "price", { color: theme.colors.primary })}
+            {...partStudioAttrs(node, region, "price", "Product Price", editor)}
           >
             ₦{displayPrice.toLocaleString()}
           </p>
@@ -2254,10 +2474,11 @@ function ProductBuyBoxWidget({ node }: { node: CanvasNode }) {
           );
         }}
         className="w-full py-3.5 text-sm font-semibold text-white flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-45"
-        style={{
+        style={resolvePartCss(node, "cta", {
           backgroundColor: theme.colors.primary,
           borderRadius: theme.radius,
-        }}
+        })}
+        {...partStudioAttrs(node, region, "cta", "Add to Cart Button", editor)}
       >
         <ShoppingCart className="h-4 w-4" />
         {buttonText}
@@ -2266,9 +2487,15 @@ function ProductBuyBoxWidget({ node }: { node: CanvasNode }) {
   );
 }
 
-function ProductTabsWidget({ node }: { node: CanvasNode }) {
+function ProductTabsWidget({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
   const { product } = useProductDetail();
-  const { theme } = useRuntime();
+  const { theme, editor } = useRuntime();
   const tabs = Array.isArray(node.props.tabs)
     ? (node.props.tabs as Array<{ id: string; label: string; content: string }>)
     : [];
@@ -2283,7 +2510,11 @@ function ProductTabsWidget({ node }: { node: CanvasNode }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-6 border-b" style={{ borderColor: theme.colors.border }}>
+      <div
+        className="flex gap-6 border-b"
+        style={resolvePartCss(node, "tab", { borderColor: theme.colors.border })}
+        {...partStudioAttrs(node, region, "tab", "Tab Headers", editor)}
+      >
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -2302,7 +2533,8 @@ function ProductTabsWidget({ node }: { node: CanvasNode }) {
       </div>
       <p
         className="text-sm leading-relaxed max-w-3xl"
-        style={{ color: theme.colors.textMuted }}
+        style={resolvePartCss(node, "panel", { color: theme.colors.textMuted })}
+        {...partStudioAttrs(node, region, "panel", "Tab Content", editor)}
       >
         {body}
       </p>
@@ -2310,7 +2542,13 @@ function ProductTabsWidget({ node }: { node: CanvasNode }) {
   );
 }
 
-function RelatedProductsWidget({ node }: { node: CanvasNode }) {
+function RelatedProductsWidget({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
   const { products, currentProduct, breakpoint, theme } = useRuntime();
   const isMobile = breakpoint === "mobile";
   const title = String(node.props.title ?? "Related Products");
@@ -2349,6 +2587,8 @@ function RelatedProductsWidget({ node }: { node: CanvasNode }) {
         {items.map((p) => (
           <ProductCard
             key={p.product_id}
+            node={node}
+            region={region}
             product={p}
             showPrice
             showVariantCount
@@ -2360,8 +2600,14 @@ function RelatedProductsWidget({ node }: { node: CanvasNode }) {
   );
 }
 
-function NewsletterWidget({ node }: { node: CanvasNode }) {
-  const { theme, breakpoint } = useRuntime();
+function NewsletterWidget({
+  node,
+  region,
+}: {
+  node: CanvasNode;
+  region: CanvasRegion;
+}) {
+  const { theme, breakpoint, editor } = useRuntime();
   const isMobile = breakpoint === "mobile";
   const [email, setEmail] = useState("");
   const title = String(node.props.title ?? "Join Our List");
@@ -2379,11 +2625,20 @@ function NewsletterWidget({ node }: { node: CanvasNode }) {
           "font-bold tracking-tight",
           isMobile ? "text-xl" : "text-3xl",
         )}
-        style={{ fontFamily: theme.fonts.heading }}
+        style={resolvePartCss(node, "heading", { fontFamily: theme.fonts.heading })}
+        {...partStudioAttrs(node, region, "heading", "Heading", editor)}
       >
         {title}
       </h2>
-      {subtitle && <p className="text-sm opacity-75">{subtitle}</p>}
+      {subtitle && (
+        <p
+          className="text-sm opacity-75"
+          style={resolvePartCss(node, "subtitle")}
+          {...partStudioAttrs(node, region, "subtitle", "Subtitle", editor)}
+        >
+          {subtitle}
+        </p>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -2403,15 +2658,17 @@ function NewsletterWidget({ node }: { node: CanvasNode }) {
           onChange={(e) => setEmail(e.target.value)}
           placeholder={placeholder}
           className="h-11 flex-1 bg-white px-4 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
-          style={{ borderRadius: theme.radius }}
+          style={resolvePartCss(node, "input", { borderRadius: theme.radius })}
+          {...partStudioAttrs(node, region, "input", "Email Input", editor)}
         />
         <button
           type="submit"
           className="h-11 px-6 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-          style={{
+          style={resolvePartCss(node, "button", {
             backgroundColor: theme.colors.accent,
             borderRadius: theme.radius,
-          }}
+          })}
+          {...partStudioAttrs(node, region, "button", "Submit Button", editor)}
         >
           {buttonText}
         </button>
