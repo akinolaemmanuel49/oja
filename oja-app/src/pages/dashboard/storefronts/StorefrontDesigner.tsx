@@ -147,7 +147,9 @@ function StorefrontDesignerWorkspace({
   );
   const [activeRegion, setActiveRegion] = useState<CanvasRegion>("page");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedPartKey, setSelectedPartKey] = useState<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredPartKey, setHoveredPartKey] = useState<string | null>(null);
   const [breakpoint, setBreakpoint] = useState<Breakpoint>("desktop");
   const [selectedProductId, setSelectedProductId] = useState<string | null>(
     null,
@@ -337,12 +339,27 @@ function StorefrontDesignerWorkspace({
       activeRegion,
       breakpoint,
       selectedNodeId,
+      selectedPartKey,
       hoveredNodeId,
+      hoveredPartKey,
       onSelectNode: (id, reg) => {
         setActiveRegion(reg);
         setSelectedNodeId(id);
+        setSelectedPartKey(null);
       },
-      onHoverNode: setHoveredNodeId,
+      onSelectPart: (id, partKey, reg) => {
+        setActiveRegion(reg);
+        setSelectedNodeId(id);
+        setSelectedPartKey(partKey);
+      },
+      onHoverNode: (id) => {
+        setHoveredNodeId(id);
+        setHoveredPartKey(null);
+      },
+      onHoverPart: (id, partKey) => {
+        setHoveredNodeId(partKey ? id : null);
+        setHoveredPartKey(partKey);
+      },
       onCommitInlineText: (id, reg, nextText) => {
         mutateRegion(reg, (root) =>
           updateNode(root, id, (n) => ({
@@ -408,7 +425,9 @@ function StorefrontDesignerWorkspace({
       activeRegion,
       breakpoint,
       selectedNodeId,
+      selectedPartKey,
       hoveredNodeId,
+      hoveredPartKey,
       mutateRegion,
       commitDesign,
       getRegionRoot,
@@ -512,6 +531,64 @@ function StorefrontDesignerWorkspace({
       );
     },
     [selectedNodeId, activeRegion, mutateRegion],
+  );
+
+  const handleUpdatePartStyle = useCallback(
+    (partKey: string, updates: Partial<NodeStyle>) => {
+      if (!selectedNodeId) return;
+      mutateRegion(activeRegion, (root) =>
+        updateNode(root, selectedNodeId, (n) => {
+          const existing = n.partStyles?.[partKey] ?? {};
+          const merged: Partial<NodeStyle> = { ...existing, ...updates };
+          for (const k of Object.keys(merged) as Array<keyof NodeStyle>) {
+            if (merged[k] === undefined) {
+              delete merged[k];
+            }
+          }
+          const nextPartStyles = { ...(n.partStyles ?? {}), [partKey]: merged };
+          if (Object.keys(merged).length === 0) {
+            delete nextPartStyles[partKey];
+          }
+          return {
+            ...n,
+            partStyles:
+              Object.keys(nextPartStyles).length > 0 ? nextPartStyles : undefined,
+          };
+        }),
+      );
+    },
+    [selectedNodeId, activeRegion, mutateRegion],
+  );
+
+  const handleResetPartStyle = useCallback(
+    (partKey: string) => {
+      if (!selectedNodeId) return;
+      mutateRegion(activeRegion, (root) =>
+        updateNode(root, selectedNodeId, (n) => {
+          if (!n.partStyles?.[partKey]) return n;
+          const nextPartStyles = { ...n.partStyles };
+          delete nextPartStyles[partKey];
+          return {
+            ...n,
+            partStyles:
+              Object.keys(nextPartStyles).length > 0 ? nextPartStyles : undefined,
+          };
+        }),
+      );
+    },
+    [selectedNodeId, activeRegion, mutateRegion],
+  );
+
+  const handleUpdatePageMeta = useCallback(
+    (pageId: string, updates: Partial<StorefrontPage["meta"]>) => {
+      commitDesign((prev) => ({
+        ...prev,
+        pages: prev.pages.map((p) =>
+          p.id === pageId ? { ...p, meta: { ...p.meta, ...updates } } : p,
+        ),
+      }));
+    },
+    [commitDesign],
   );
 
   const handleApplyTemplate = (tpl: StorefrontTemplate) => {
@@ -797,6 +874,7 @@ function StorefrontDesignerWorkspace({
           activePageId={activePage.id}
           activeRegion={activeRegion}
           selectedNodeId={selectedNodeId}
+          selectedPartKey={selectedPartKey}
           activeDrawer={activeDrawer}
           onChangeDrawer={setActiveDrawer}
           onOpenTemplates={() => {
@@ -807,14 +885,22 @@ function StorefrontDesignerWorkspace({
             setActiveRegion("page");
             setActivePageId(id);
             setSelectedNodeId(null);
+            setSelectedPartKey(null);
           }}
           onSelectRegion={(reg, nodeId) => {
             setActiveRegion(reg);
             setSelectedNodeId(nodeId ?? null);
+            setSelectedPartKey(null);
           }}
           onSelectNode={(id, reg) => {
             setActiveRegion(reg);
             setSelectedNodeId(id);
+            setSelectedPartKey(null);
+          }}
+          onSelectPart={(id, partKey, reg) => {
+            setActiveRegion(reg);
+            setSelectedNodeId(id);
+            setSelectedPartKey(partKey);
           }}
           onToggleVisibility={(id, reg) =>
             mutateRegion(reg, (root) =>
@@ -826,6 +912,7 @@ function StorefrontDesignerWorkspace({
           onInsertNode={handleInsertNode}
           onCreatePage={handleCreatePage}
           onDeletePage={handleDeletePage}
+          onUpdatePageMeta={handleUpdatePageMeta}
           onUpdateTheme={(theme: ThemeTokens) =>
             commitDesign((prev) => ({ ...prev, theme }))
           }
@@ -833,7 +920,10 @@ function StorefrontDesignerWorkspace({
 
         {/* Center Live WYSIWYG Canvas */}
         <div
-          onClick={() => setSelectedNodeId(null)}
+          onClick={() => {
+            setSelectedNodeId(null);
+            setSelectedPartKey(null);
+          }}
           className={`flex-1 overflow-auto flex justify-center bg-[#EBECEE] ${
             breakpoint === "desktop" ? "p-0" : "py-3 px-2"
           }`}
@@ -892,11 +982,18 @@ function StorefrontDesignerWorkspace({
         {selectedNode && (
           <InspectorPanel
             selectedNode={selectedNode}
+            selectedPartKey={selectedPartKey}
             nodePath={nodePath}
             theme={design.theme}
-            onSelectNodeId={(id) => setSelectedNodeId(id)}
+            onSelectNodeId={(id) => {
+              setSelectedNodeId(id);
+              setSelectedPartKey(null);
+            }}
+            onSelectPartKey={setSelectedPartKey}
             onUpdateNodeStyle={handleUpdateNodeStyle}
             onUpdateNodeProps={handleUpdateNodeProps}
+            onUpdatePartStyle={handleUpdatePartStyle}
+            onResetPartStyle={handleResetPartStyle}
             onRenameNode={(name) => {
               if (!selectedNodeId) return;
               mutateRegion(activeRegion, (root) =>
@@ -912,7 +1009,10 @@ function StorefrontDesignerWorkspace({
                 })),
               );
             }}
-            onClose={() => setSelectedNodeId(null)}
+            onClose={() => {
+              setSelectedNodeId(null);
+              setSelectedPartKey(null);
+            }}
           />
         )}
       </div>

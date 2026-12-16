@@ -26,12 +26,15 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
+  Textarea,
   cn,
 } from "@oja/ui";
 import {
   ELEMENT_PALETTE,
   SECTION_PRESETS,
   THEME_PRESETS,
+  getWidgetParts,
   isContainerType,
   normalizePageSlug,
   type CanvasNode,
@@ -49,18 +52,24 @@ interface LeftPanelProps {
   activePageId: string;
   activeRegion: CanvasRegion;
   selectedNodeId: string | null;
+  selectedPartKey: string | null;
   activeDrawer: StudioDrawerTab;
   onChangeDrawer: (drawer: StudioDrawerTab) => void;
   onOpenTemplates: () => void;
   onSelectPage: (pageId: string) => void;
   onSelectRegion: (region: CanvasRegion, nodeId?: string) => void;
   onSelectNode: (nodeId: string, region: CanvasRegion) => void;
+  onSelectPart: (nodeId: string, partKey: string, region: CanvasRegion) => void;
   onToggleVisibility: (nodeId: string, region: CanvasRegion) => void;
   onDuplicateNode: (nodeId: string, region: CanvasRegion) => void;
   onDeleteNode: (nodeId: string, region: CanvasRegion) => void;
   onInsertNode: (newNode: CanvasNode) => void;
   onCreatePage: (title: string, slug: string) => void;
   onDeletePage: (pageId: string) => void;
+  onUpdatePageMeta: (
+    pageId: string,
+    updates: Partial<StorefrontPage["meta"]>,
+  ) => void;
   onUpdateTheme: (theme: ThemeTokens) => void;
 }
 
@@ -107,18 +116,21 @@ export function LeftPanel({
   activePageId,
   activeRegion,
   selectedNodeId,
+  selectedPartKey,
   activeDrawer,
   onChangeDrawer,
   onOpenTemplates,
   onSelectPage,
   onSelectRegion,
   onSelectNode,
+  onSelectPart,
   onToggleVisibility,
   onDuplicateNode,
   onDeleteNode,
   onInsertNode,
   onCreatePage,
   onDeletePage,
+  onUpdatePageMeta,
   onUpdateTheme,
 }: LeftPanelProps) {
   const [search, setSearch] = useState("");
@@ -458,6 +470,101 @@ export function LeftPanel({
                     Add Page
                   </Button>
                 </form>
+
+                {/* Active Page SEO */}
+                <div className="space-y-2 border-t border-zinc-200 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup("page-seo")}
+                    className="flex w-full items-center justify-between rounded px-1 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
+                  >
+                    <span>Active Page SEO ({activePage.title})</span>
+                    {collapsed["page-seo"] ? (
+                      <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+                    )}
+                  </button>
+                  {!collapsed["page-seo"] && (
+                    <div className="space-y-2.5 rounded-lg border border-zinc-200 bg-zinc-50/50 p-2.5">
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-zinc-500">
+                          Meta Title
+                        </Label>
+                        <Input
+                          value={activePage.meta?.title ?? ""}
+                          onChange={(e) =>
+                            onUpdatePageMeta(activePage.id, {
+                              title: e.target.value,
+                            })
+                          }
+                          placeholder={activePage.title}
+                          className="h-7 text-xs bg-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-zinc-500">
+                          Meta Description
+                        </Label>
+                        <Textarea
+                          rows={2}
+                          value={activePage.meta?.description ?? ""}
+                          onChange={(e) =>
+                            onUpdatePageMeta(activePage.id, {
+                              description: e.target.value,
+                            })
+                          }
+                          placeholder="Search snippet description..."
+                          className="text-xs bg-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-zinc-500">
+                          Social Image URL (OG)
+                        </Label>
+                        <Input
+                          value={activePage.meta?.ogImage ?? ""}
+                          onChange={(e) =>
+                            onUpdatePageMeta(activePage.id, {
+                              ogImage: e.target.value || undefined,
+                            })
+                          }
+                          placeholder="https://... (overrides store OG)"
+                          className="h-7 text-xs bg-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-zinc-500">
+                          Keywords (comma-separated)
+                        </Label>
+                        <Input
+                          value={(activePage.meta?.keywords ?? []).join(", ")}
+                          onChange={(e) =>
+                            onUpdatePageMeta(activePage.id, {
+                              keywords: e.target.value
+                                .split(",")
+                                .map((k) => k.trim())
+                                .filter(Boolean),
+                            })
+                          }
+                          placeholder="e.g. sneakers, apparel"
+                          className="h-7 text-xs bg-white"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-[11px] text-zinc-600">
+                          Hide from search engines
+                        </span>
+                        <Switch
+                          checked={Boolean(activePage.meta?.noIndex)}
+                          onCheckedChange={(v) =>
+                            onUpdatePageMeta(activePage.id, { noIndex: v })
+                          }
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -502,7 +609,9 @@ export function LeftPanel({
                   depth={0}
                   isRoot
                   selectedNodeId={selectedNodeId}
+                  selectedPartKey={selectedPartKey}
                   onSelect={onSelectNode}
+                  onSelectPart={onSelectPart}
                   onToggleVisibility={onToggleVisibility}
                   onDuplicate={onDuplicateNode}
                   onDelete={onDeleteNode}
@@ -660,7 +769,9 @@ function LayerTreeNode({
   depth,
   isRoot = false,
   selectedNodeId,
+  selectedPartKey,
   onSelect,
+  onSelectPart,
   onToggleVisibility,
   onDuplicate,
   onDelete,
@@ -670,15 +781,20 @@ function LayerTreeNode({
   depth: number;
   isRoot?: boolean;
   selectedNodeId: string | null;
+  selectedPartKey: string | null;
   onSelect: (nodeId: string, region: CanvasRegion) => void;
+  onSelectPart: (nodeId: string, partKey: string, region: CanvasRegion) => void;
   onToggleVisibility: (nodeId: string, region: CanvasRegion) => void;
   onDuplicate: (nodeId: string, region: CanvasRegion) => void;
   onDelete: (nodeId: string, region: CanvasRegion) => void;
 }) {
-  const [expanded, setExpanded] = useState(true);
+  const parts = getWidgetParts(node.type);
   const hasChildren = Boolean(node.children && node.children.length > 0);
-  const isSelected = node.id === selectedNodeId;
+  const hasParts = parts.length > 0;
   const container = isContainerType(node.type);
+  const [expanded, setExpanded] = useState(() => container || hasChildren);
+  const isSelected = node.id === selectedNodeId;
+  const isExpanded = expanded || (isSelected && Boolean(selectedPartKey));
 
   return (
     <div>
@@ -687,14 +803,16 @@ function LayerTreeNode({
         style={{ paddingLeft: `${depth * 12 + 6}px` }}
         className={cn(
           "group flex items-center justify-between rounded-md py-1 pr-1.5 text-xs cursor-pointer transition-colors",
-          isSelected
+          isSelected && !selectedPartKey
             ? "bg-blue-50 text-blue-700 font-medium"
-            : "text-zinc-700 hover:bg-zinc-100",
+            : isSelected
+              ? "bg-zinc-100 text-zinc-900 font-medium"
+              : "text-zinc-700 hover:bg-zinc-100",
           node.hidden && "opacity-45",
         )}
       >
         <div className="flex items-center gap-1 min-w-0">
-          {hasChildren || container ? (
+          {hasChildren || container || hasParts ? (
             <button
               type="button"
               onClick={(e) => {
@@ -703,7 +821,7 @@ function LayerTreeNode({
               }}
               className="p-0.5 text-zinc-400 hover:text-zinc-700"
             >
-              {expanded ? (
+              {isExpanded ? (
                 <ChevronDown className="h-3 w-3" />
               ) : (
                 <ChevronRight className="h-3 w-3" />
@@ -758,7 +876,7 @@ function LayerTreeNode({
         )}
       </div>
 
-      {expanded &&
+      {isExpanded &&
         hasChildren &&
         node.children!.map((child) => (
           <LayerTreeNode
@@ -767,12 +885,48 @@ function LayerTreeNode({
             region={region}
             depth={depth + 1}
             selectedNodeId={selectedNodeId}
+            selectedPartKey={selectedPartKey}
             onSelect={onSelect}
+            onSelectPart={onSelectPart}
             onToggleVisibility={onToggleVisibility}
             onDuplicate={onDuplicate}
             onDelete={onDelete}
           />
         ))}
+
+      {isExpanded &&
+        hasParts &&
+        parts.map((part) => {
+          const isPartActive = isSelected && selectedPartKey === part.key;
+          const hasOverrides = Boolean(
+            node.partStyles?.[part.key] &&
+              Object.keys(node.partStyles[part.key]!).length > 0,
+          );
+          return (
+            <div
+              key={`${node.id}-${part.key}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectPart(node.id, part.key, region);
+              }}
+              style={{ paddingLeft: `${(depth + 1) * 12 + 18}px` }}
+              className={cn(
+                "flex items-center justify-between rounded-md py-1 pr-2 text-[11px] cursor-pointer transition-colors",
+                isPartActive
+                  ? "bg-blue-50 text-blue-700 font-medium"
+                  : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
+              )}
+            >
+              <span className="truncate">{part.label}</span>
+              {hasOverrides && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-blue-500 shrink-0"
+                  title="Custom styles applied"
+                />
+              )}
+            </div>
+          );
+        })}
     </div>
   );
 }
