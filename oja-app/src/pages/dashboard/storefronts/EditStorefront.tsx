@@ -140,22 +140,76 @@ function SeoImageField({
       return;
     }
 
+    interface LoadedScriptElement extends HTMLScriptElement {
+      _loaded?: boolean;
+    }
+
+    interface GoogleTokenResponse {
+      access_token?: string;
+    }
+
+    interface GooglePickerDoc {
+      url?: string;
+      embedUrl?: string;
+      thumbnailUrl?: string;
+    }
+
+    interface GooglePickerCallbackData {
+      action?: string;
+      docs?: GooglePickerDoc[];
+    }
+
+    interface GooglePickerDocsView {
+      setIncludeFolders: (include: boolean) => GooglePickerDocsView;
+      setMimeTypes: (mimeTypes: string) => GooglePickerDocsView;
+    }
+
+    interface GooglePickerBuilder {
+      addView: (view: GooglePickerDocsView) => GooglePickerBuilder;
+      setOAuthToken: (token: string) => GooglePickerBuilder;
+      setDeveloperKey: (key: string) => GooglePickerBuilder;
+      setCallback: (cb: (data: GooglePickerCallbackData) => void) => GooglePickerBuilder;
+      build: () => { setVisible: (visible: boolean) => void };
+    }
+
+    interface GoogleApiWindow extends Window {
+      gapi: {
+        load: (api: string, callback: () => void) => void;
+      };
+      google: {
+        accounts: {
+          oauth2: {
+            initTokenClient: (config: {
+              client_id: string;
+              scope: string;
+              callback: (tokenResponse: GoogleTokenResponse) => void;
+            }) => { requestAccessToken: (opts: { prompt: string }) => void };
+          };
+        };
+        picker: {
+          DocsView: new () => GooglePickerDocsView;
+          PickerBuilder: new () => GooglePickerBuilder;
+          Action: { PICKED: string };
+        };
+      };
+    }
+
     // Load Google APIs on demand.
     const loadScript = (src: string) =>
       new Promise<void>((resolve, reject) => {
-        const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
+        const existing = document.querySelector(`script[src="${src}"]`) as LoadedScriptElement | null;
         if (existing) {
-          if ((existing as any)._loaded) return resolve();
+          if (existing._loaded) return resolve();
           existing.addEventListener("load", () => resolve());
           existing.addEventListener("error", () => reject(new Error("Failed to load Google API")));
           return;
         }
-        const s = document.createElement("script");
+        const s = document.createElement("script") as LoadedScriptElement;
         s.src = src;
         s.async = true;
         s.defer = true;
         s.onload = () => {
-          (s as any)._loaded = true;
+          s._loaded = true;
           resolve();
         };
         s.onerror = () => reject(new Error("Failed to load Google API"));
@@ -168,26 +222,27 @@ function SeoImageField({
         loadScript("https://accounts.google.com/gsi/client"),
       ]);
 
-      await new Promise<void>((resolve) => (window as any).gapi.load("picker", resolve));
+      const gWin = window as unknown as GoogleApiWindow;
+      await new Promise<void>((resolve) => gWin.gapi.load("picker", resolve));
 
-      const tokenClient = (window as any).google.accounts.oauth2.initTokenClient({
+      const tokenClient = gWin.google.accounts.oauth2.initTokenClient({
         client_id: clientId,
         scope: "https://www.googleapis.com/auth/drive.readonly",
-        callback: (tokenResponse: any) => {
+        callback: (tokenResponse: GoogleTokenResponse) => {
           const accessToken = tokenResponse?.access_token;
           if (!accessToken) {
             toast.error("Google Drive authorization failed");
             return;
           }
-          const view = new (window as any).google.picker.DocsView()
+          const view = new gWin.google.picker.DocsView()
             .setIncludeFolders(false)
             .setMimeTypes("image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml");
-          const picker = new (window as any).google.picker.PickerBuilder()
+          const picker = new gWin.google.picker.PickerBuilder()
             .addView(view)
             .setOAuthToken(accessToken)
             .setDeveloperKey(apiKey)
-            .setCallback((data: any) => {
-              if (data.action === (window as any).google.picker.Action.PICKED) {
+            .setCallback((data: GooglePickerCallbackData) => {
+              if (data.action === gWin.google.picker.Action.PICKED) {
                 const doc = data.docs?.[0];
                 // Prefer a direct content link; fall back to url/thumb.
                 const url = doc?.url || doc?.embedUrl || doc?.thumbnailUrl;
