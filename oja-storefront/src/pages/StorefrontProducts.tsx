@@ -56,6 +56,7 @@ export default function StorefrontProducts({
     );
 
   const storeUrl = getStorefrontUrl(storefrontSlug);
+  const productsUrl = `${storeUrl}/products`;
   const meta = page.meta;
 
   return (
@@ -66,9 +67,16 @@ export default function StorefrontProducts({
         description={
           meta?.description || `Browse all products at ${storefront.name}.`
         }
-        image={storefront.og_image || ""}
+        image={meta?.ogImage || storefront.og_image || ""}
+        url={productsUrl}
         type="website"
-        keywords={["products", "shop", storefront.name]}
+        noIndex={Boolean(meta?.noIndex)}
+        keywords={[
+          "products",
+          "shop",
+          storefront.name,
+          ...(meta?.keywords ?? []),
+        ]}
       />
 
       <ItemListSchema

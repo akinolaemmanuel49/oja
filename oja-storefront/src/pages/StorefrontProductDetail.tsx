@@ -103,7 +103,7 @@ export default function StorefrontProductDetail({
           currentProduct?.product_description ||
           `${currentProduct?.product_name} available at ${storefront.name}.`
         }
-        image={productImage || ""}
+        image={productImage || storefront.og_image || ""}
         url={productUrl}
         type="product"
         keywords={[
@@ -122,6 +122,7 @@ export default function StorefrontProductDetail({
           }
           url={productUrl}
           image={productImage || undefined}
+          sku={currentProduct.sku || undefined}
           price={displayPrice}
           priceCurrency="NGN"
           availability={

@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import settings
 from src.core.dependencies import get_db, require_permission
 from src.core.responses import PaginatedResponse
 from src.storefronts.schemas import (
@@ -11,10 +12,13 @@ from src.storefronts.schemas import (
     StorefrontUpdate,
 )
 from src.storefronts.service import (
+    build_storefront_robots_txt,
+    build_storefront_sitemap_xml,
     create_storefront_service,
     delete_storefront_service,
     get_design_config_service,
     get_resolve_slug_and_get_storefront_service,
+    get_storefront_seo_data_service,
     get_storefront_service,
     list_storefronts_service,
     save_design_config_service,
@@ -179,3 +183,43 @@ async def resolve_slug_and_get_storefront(
     if not result:
         raise HTTPException(status_code=404, detail="Store not found")
     return result
+
+
+@storefront_public_router.get("/resolve/{storefront_slug}/sitemap.xml")
+async def get_storefront_sitemap(
+    storefront_slug: str,
+    base_url: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    seo_data = await get_storefront_seo_data_service(db, storefront_slug)
+    if not seo_data:
+        raise HTTPException(status_code=404, detail="Store not found")
+
+    if base_url and (
+        base_url.startswith("http://") or base_url.startswith("https://")
+    ):
+        store_base = base_url.rstrip("/")
+    else:
+        store_base = f"{settings.FRONTEND_STOREFRONT_URL.rstrip('/')}/{storefront_slug}"
+
+    xml = build_storefront_sitemap_xml(
+        store_base_url=store_base,
+        design_config=seo_data["storefront"].get("design_config"),
+        product_ids=seo_data["product_ids"],
+    )
+    return Response(content=xml, media_type="application/xml")
+
+
+@storefront_public_router.get("/resolve/{storefront_slug}/robots.txt")
+async def get_storefront_robots(
+    storefront_slug: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    seo_data = await get_storefront_seo_data_service(db, storefront_slug)
+    if not seo_data:
+        raise HTTPException(status_code=404, detail="Store not found")
+
+    sitemap_url = str(request.url_for("get_storefront_sitemap", storefront_slug=storefront_slug))
+    txt = build_storefront_robots_txt(sitemap_url)
+    return Response(content=txt, media_type="text/plain")

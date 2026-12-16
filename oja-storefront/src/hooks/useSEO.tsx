@@ -41,6 +41,17 @@ export function useSEO(slug: string, options: SEOOptions = {}) {
     const type = options.type || "website";
     const keywords = options.keywords || [];
 
+    const themePrimary =
+      isV2Design(storefront.design_config) &&
+      storefront.design_config.theme?.colors?.primary
+        ? storefront.design_config.theme.colors.primary
+        : "#2563EB";
+
+    // Remove platform-level schema when rendering an individual storefront
+    document
+      .querySelectorAll('script[data-oja-platform-schema="true"]')
+      .forEach((el) => el.remove());
+
     // Update document title
     document.title = title;
 
@@ -74,25 +85,39 @@ export function useSEO(slug: string, options: SEOOptions = {}) {
     // Basic meta tags
     setMetaTag("description", description);
     setMetaTag("viewport", "width=device-width, initial-scale=1.0");
-    setMetaTag("theme-color", "#2563EB");
+    setMetaTag("theme-color", themePrimary);
 
     // Open Graph tags
     setMetaTag("og:title", title, true);
     setMetaTag("og:description", description, true);
     setMetaTag("og:type", type, true);
     setMetaTag("og:url", url, true);
-    setMetaTag("og:site_name", `${storefront.name || "Store"} — powered by Ọjà`, true);
-    if (image) setMetaTag("og:image", image, true);
+    setMetaTag("og:site_name", storefront.name || "Store", true);
+    if (image) {
+      setMetaTag("og:image", image, true);
+      setMetaTag("og:image:alt", title, true);
+    } else {
+      removeMetaTag("og:image", true);
+      removeMetaTag("og:image:alt", true);
+    }
     setMetaTag("og:locale", "en_NG", true);
 
     // Twitter Card tags
     setMetaTag("twitter:card", image ? "summary_large_image" : "summary");
     setMetaTag("twitter:title", title);
     setMetaTag("twitter:description", description);
-    if (image) setMetaTag("twitter:image", image);
+    if (image) {
+      setMetaTag("twitter:image", image);
+      setMetaTag("twitter:image:alt", title);
+    } else {
+      removeMetaTag("twitter:image");
+      removeMetaTag("twitter:image:alt");
+    }
 
     // Keywords
-    const allKeywords = ["shop", storefront.name, "online store", ...keywords];
+    const allKeywords = ["shop", storefront.name, "online store", ...keywords]
+      .map((k) => k.trim())
+      .filter(Boolean);
     setMetaTag("keywords", [...new Set(allKeywords)].join(", "));
 
     // Canonical URL
@@ -105,11 +130,7 @@ export function useSEO(slug: string, options: SEOOptions = {}) {
     canonical.setAttribute("href", url);
 
     // Robots
-    if (options.noIndex) {
-      setMetaTag("robots", "noindex, nofollow");
-    } else {
-      removeMetaTag("robots");
-    }
+    setMetaTag("robots", options.noIndex ? "noindex, nofollow" : "index, follow");
 
     // Favicon
     if (storefront.favicon) {

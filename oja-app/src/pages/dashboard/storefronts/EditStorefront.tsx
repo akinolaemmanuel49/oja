@@ -25,7 +25,17 @@ import {
   toast,
   Separator,
 } from "@oja/ui";
-import { Loader2, ArrowLeft, Info, Rocket } from "lucide-react";
+import {
+  Loader2,
+  ArrowLeft,
+  Info,
+  Rocket,
+  Globe,
+  CheckCircle2,
+  Circle,
+  Copy,
+  ExternalLink,
+} from "lucide-react";
 import { UpdateStorefrontMutationFn } from "@/api/storefronts/updateStorefront";
 import { fetchStorefront } from "@/api/storefronts/fetchStorefront";
 import type { UpdateStorefrontRequest } from "@/requests/storefront";
@@ -344,6 +354,162 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     onChange={(e) => handleFieldChange("favicon", e.target.value)}
                     disabled={updateStorefrontMutation.isPending}
                   />
+                </div>
+
+                <Separator />
+
+                {/* SEO Readiness Checklist */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                    SEO Readiness
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(
+                      [
+                        ["Meta Title", Boolean(formData.meta_title?.trim())],
+                        [
+                          "Meta Description",
+                          Boolean(formData.meta_description?.trim()),
+                        ],
+                        ["Social Image", Boolean(formData.og_image?.trim())],
+                        ["Favicon", Boolean(formData.favicon?.trim())],
+                      ] as const
+                    ).map(([label, ready]) => (
+                      <div
+                        key={label}
+                        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs ${
+                          ready
+                            ? "border-emerald-200 bg-emerald-50/60 text-emerald-800"
+                            : "border-gray-200 bg-gray-50 text-gray-500"
+                        }`}
+                      >
+                        {ready ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        ) : (
+                          <Circle className="h-3.5 w-3.5 shrink-0 text-gray-300" />
+                        )}
+                        <span className="truncate font-medium">{label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Live Search & Social Previews */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                      Google Search Preview
+                    </div>
+                    <div className="rounded-lg border border-gray-200 bg-white p-4 space-y-1.5">
+                      <div className="flex items-center gap-2 text-xs text-gray-600">
+                        {formData.favicon ? (
+                          <img
+                            src={formData.favicon}
+                            alt=""
+                            className="h-4 w-4 rounded-sm object-cover"
+                          />
+                        ) : (
+                          <Globe className="h-4 w-4 text-gray-400" />
+                        )}
+                        <span className="truncate">
+                          {storefront.domain ||
+                            `https://storefront.oja/${storefront.slug}`}
+                        </span>
+                      </div>
+                      <div className="text-base font-medium text-[#1a0dab] leading-snug line-clamp-1">
+                        {formData.meta_title?.trim() ||
+                          `${formData.name || storefront.name} — Online Store`}
+                      </div>
+                      <p className="text-xs text-gray-600 leading-relaxed line-clamp-2">
+                        {formData.meta_description?.trim() ||
+                          `Browse products and shop online at ${formData.name || storefront.name}.`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                      Social Share Card (Open Graph)
+                    </div>
+                    <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
+                      {formData.og_image ? (
+                        <img
+                          src={formData.og_image}
+                          alt="Social preview"
+                          className="h-28 w-full object-cover border-b border-gray-100"
+                        />
+                      ) : (
+                        <div className="flex h-20 items-center justify-center border-b border-gray-100 bg-gray-50 text-xs text-gray-400">
+                          No social preview image configured
+                        </div>
+                      )}
+                      <div className="p-3 space-y-1">
+                        <div className="text-[10px] uppercase tracking-wider text-gray-400">
+                          {storefront.slug}
+                        </div>
+                        <div className="text-xs font-semibold text-gray-900 line-clamp-1">
+                          {formData.meta_title?.trim() ||
+                            formData.name ||
+                            storefront.name}
+                        </div>
+                        <p className="text-[11px] text-gray-500 line-clamp-1">
+                          {formData.meta_description?.trim() ||
+                            "Shop products online."}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sitemap & Robots Endpoints */}
+                <div className="space-y-2.5 rounded-lg border border-gray-200 bg-gray-50/60 p-3.5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                    Crawler Endpoints
+                  </div>
+                  {(["sitemap.xml", "robots.txt"] as const).map((file) => {
+                    const apiBase = (
+                      import.meta.env.VITE_API_URL || "http://localhost:8000"
+                    ).replace(/\/+$/, "");
+                    const endpointUrl = `${apiBase}/storefronts/resolve/${storefront.slug}/${file}`;
+                    return (
+                      <div
+                        key={file}
+                        className="flex items-center justify-between gap-2 rounded-md border border-gray-200 bg-white px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[11px] font-semibold text-gray-700 mr-2">
+                            {file}
+                          </span>
+                          <span className="text-[11px] font-mono text-gray-500 truncate inline-block max-w-full align-bottom">
+                            {endpointUrl}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(endpointUrl);
+                              toast.success(`Copied ${file} URL`);
+                            }}
+                            title={`Copy ${file} URL`}
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => window.open(endpointUrl, "_blank")}
+                            title={`Open ${file}`}
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </TabsContent>
             </Tabs>

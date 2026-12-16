@@ -72,7 +72,8 @@ export default function StorefrontHome({ storefrontSlug }: StorefrontHomeProps) 
     storefront.meta_description ||
     meta?.description ||
     `${storefront.name} — browse products and shop online.`;
-  const seoImage = storefront.og_image || "";
+  const seoImage = meta?.ogImage || storefront.og_image || "";
+  const storeLogo = storefront.favicon || storefront.og_image || undefined;
 
   return (
     <>
@@ -83,15 +84,28 @@ export default function StorefrontHome({ storefrontSlug }: StorefrontHomeProps) 
         image={seoImage}
         url={storeUrl}
         type="website"
-        keywords={[storefront.name, "shop", "online store", "buy"]}
+        noIndex={Boolean(meta?.noIndex)}
+        keywords={[
+          storefront.name,
+          "shop",
+          "online store",
+          "buy",
+          ...(meta?.keywords ?? []),
+        ]}
       />
 
       <WebSiteSchema
         name={storefront.name}
         url={storeUrl}
-        description={meta?.description}
+        description={seoDescription}
+        logo={storeLogo}
       />
-      <OrganizationSchema name={storefront.name} url={storeUrl} />
+      <OrganizationSchema
+        name={storefront.name}
+        url={storeUrl}
+        description={seoDescription}
+        logo={storeLogo}
+      />
       <BreadcrumbSchema items={[{ name: "Home", url: storeUrl }]} />
 
       <StorefrontProvider

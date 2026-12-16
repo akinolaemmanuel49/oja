@@ -65,10 +65,16 @@ export default function StorefrontCustomPage({
         description={
           meta?.description || `${page.title} at ${storefront.name}.`
         }
-        image={storefront.og_image || ""}
+        image={meta?.ogImage || storefront.og_image || ""}
         url={fullPageUrl}
         type="website"
-        keywords={[page.title, storefront.name, "shop"]}
+        noIndex={Boolean(meta?.noIndex)}
+        keywords={[
+          page.title,
+          storefront.name,
+          "shop",
+          ...(meta?.keywords ?? []),
+        ]}
       />
 
       <BreadcrumbSchema
