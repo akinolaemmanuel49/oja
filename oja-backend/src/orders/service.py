@@ -158,7 +158,10 @@ LIST_TENANT_ORDERS_QUERY = text("""
            o.currency, o.created_at, o.updated_at, o.customer_email,
            o.customer_name, o.payment_reference, o.payment_gateway, o.note,
            o.payment_domain, o.storefront_id, sf.name AS storefront_name,
-           sf.slug AS storefront_slug
+           sf.slug AS storefront_slug,
+           COALESCE((
+               SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id
+           ), 0) AS item_count
     FROM orders o
     INNER JOIN storefronts sf ON sf.id = o.storefront_id
     WHERE sf.tenant_id = :tenant_id
@@ -193,11 +196,15 @@ UPDATE_ORDER_STATUS_QUERY = text("""
 """)
 
 GET_ORDER_ITEMS_QUERY = text("""
-    SELECT id, product_id, variant_id, product_name, variant_label,
-           unit_price, quantity, subtotal
-    FROM order_items
-    WHERE order_id = :order_id
-    ORDER BY id ASC
+    SELECT oi.id, oi.product_id, oi.variant_id, oi.product_name, oi.variant_label,
+           oi.unit_price, oi.quantity, oi.subtotal,
+           p.main_image_url,
+           COALESCE(pv.price, p.base_price)::float AS current_unit_price
+    FROM order_items oi
+    LEFT JOIN products p ON p.id = oi.product_id
+    LEFT JOIN product_variants pv ON pv.id = oi.variant_id
+    WHERE oi.order_id = :order_id
+    ORDER BY oi.id ASC
 """)
 
 

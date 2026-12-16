@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Button, Input, Label, Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@oja/ui";
 import { Minus, Plus, ShoppingCart, Trash2, User } from "lucide-react";
 import { useShop } from "@/hooks/useShop";
@@ -73,15 +74,26 @@ export function CartDrawer() {
 
           {items.map((item) => (
             <div key={item.id} className="flex gap-3 py-3 border-b border-gray-100">
-              <div className="w-20 h-20 rounded bg-gray-50 overflow-hidden shrink-0">
+              <Link
+                to={`/products/${item.product_id}`}
+                onClick={() => setCartOpen(false)}
+                className="w-20 h-20 rounded bg-gray-50 overflow-hidden shrink-0 block"
+                aria-label={`View ${item.product_name}`}
+              >
                 {item.main_image_url ? (
                   <img src={item.main_image_url} alt={item.product_name} className="w-full h-full object-cover" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-gray-300">—</div>
                 )}
-              </div>
+              </Link>
               <div className="flex-1 min-w-0">
-                <p className="font-medium text-sm text-gray-900 line-clamp-1">{item.product_name}</p>
+                <Link
+                  to={`/products/${item.product_id}`}
+                  onClick={() => setCartOpen(false)}
+                  className="font-medium text-sm text-gray-900 line-clamp-1 hover:underline block"
+                >
+                  {item.product_name}
+                </Link>
                 {item.variant_label && (
                   <p className="text-xs text-gray-500 mt-0.5 truncate">{item.variant_label}</p>
                 )}

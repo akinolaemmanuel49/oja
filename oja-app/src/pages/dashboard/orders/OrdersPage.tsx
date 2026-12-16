@@ -383,7 +383,10 @@ export default function OrdersPage() {
                             {order.storefront_name || "—"}
                           </td>
                           <td className="px-4 py-4 text-sm text-gray-600">
-                            {order.items.length} {order.items.length === 1 ? "item" : "items"}
+                            {(() => {
+                              const n = order.items?.length || order.item_count || 0;
+                              return `${n} ${n === 1 ? "item" : "items"}`;
+                            })()}
                           </td>
                           <td className="px-4 py-4 text-sm font-medium">
                             {formatMoney(order.total, order.currency)}
@@ -446,8 +449,11 @@ export default function OrdersPage() {
                       </div>
                       <div className="mt-2 flex items-center justify-between text-sm">
                         <span className="text-gray-500">
-                          {order.items.length} {order.items.length === 1 ? "item" : "items"} ·{" "}
-                          {formatOrderDate(order.created_at)}
+                          {(() => {
+                            const n = order.items?.length || order.item_count || 0;
+                            return `${n} ${n === 1 ? "item" : "items"}`;
+                          })()}{" "}
+                          · {formatOrderDate(order.created_at)}
                         </span>
                         <span className="font-semibold">{formatMoney(order.total, order.currency)}</span>
                       </div>

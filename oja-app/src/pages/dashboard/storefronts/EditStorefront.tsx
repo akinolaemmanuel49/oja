@@ -35,7 +35,11 @@ import {
   Circle,
   Copy,
   ExternalLink,
+  Upload,
+  Link2,
+  HardDrive,
 } from "lucide-react";
+import { uploadImageToCloudinary } from "@/lib/cloudinaryUpload";
 import { UpdateStorefrontMutationFn } from "@/api/storefronts/updateStorefront";
 import { fetchStorefront } from "@/api/storefronts/fetchStorefront";
 import type { UpdateStorefrontRequest } from "@/requests/storefront";
@@ -90,6 +94,257 @@ export default function EditStorefront() {
   );
 }
 
+
+function SeoImageField({
+  id,
+  label,
+  value,
+  placeholder,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const [mode, setMode] = useState<"url" | "upload">("url");
+
+  const handleFile = async (file?: File | null) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const url = await uploadImageToCloudinary(file);
+      onChange(url);
+      toast.success("Image uploaded");
+    } catch (err) {
+      toast.error("Image upload failed", {
+        description: err instanceof Error ? err.message : "Please try again.",
+      });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const pickFromGoogleDrive = async () => {
+    const clientId = import.meta.env.VITE_GOOGLE_DRIVE_CLIENT_ID;
+    const apiKey = import.meta.env.VITE_GOOGLE_API_KEY;
+    if (!clientId || !apiKey) {
+      toast.error("Google Drive is not configured", {
+        description:
+          "Set VITE_GOOGLE_DRIVE_CLIENT_ID and VITE_GOOGLE_API_KEY to enable Google Drive picks.",
+      });
+      return;
+    }
+
+    interface LoadedScriptElement extends HTMLScriptElement {
+      _loaded?: boolean;
+    }
+
+    interface GoogleTokenResponse {
+      access_token?: string;
+    }
+
+    interface GooglePickerDoc {
+      url?: string;
+      embedUrl?: string;
+      thumbnailUrl?: string;
+    }
+
+    interface GooglePickerCallbackData {
+      action?: string;
+      docs?: GooglePickerDoc[];
+    }
+
+    interface GooglePickerDocsView {
+      setIncludeFolders: (include: boolean) => GooglePickerDocsView;
+      setMimeTypes: (mimeTypes: string) => GooglePickerDocsView;
+    }
+
+    interface GooglePickerBuilder {
+      addView: (view: GooglePickerDocsView) => GooglePickerBuilder;
+      setOAuthToken: (token: string) => GooglePickerBuilder;
+      setDeveloperKey: (key: string) => GooglePickerBuilder;
+      setCallback: (cb: (data: GooglePickerCallbackData) => void) => GooglePickerBuilder;
+      build: () => { setVisible: (visible: boolean) => void };
+    }
+
+    interface GoogleApiWindow extends Window {
+      gapi: {
+        load: (api: string, callback: () => void) => void;
+      };
+      google: {
+        accounts: {
+          oauth2: {
+            initTokenClient: (config: {
+              client_id: string;
+              scope: string;
+              callback: (tokenResponse: GoogleTokenResponse) => void;
+            }) => { requestAccessToken: (opts: { prompt: string }) => void };
+          };
+        };
+        picker: {
+          DocsView: new () => GooglePickerDocsView;
+          PickerBuilder: new () => GooglePickerBuilder;
+          Action: { PICKED: string };
+        };
+      };
+    }
+
+    // Load Google APIs on demand.
+    const loadScript = (src: string) =>
+      new Promise<void>((resolve, reject) => {
+        const existing = document.querySelector(`script[src="${src}"]`) as LoadedScriptElement | null;
+        if (existing) {
+          if (existing._loaded) return resolve();
+          existing.addEventListener("load", () => resolve());
+          existing.addEventListener("error", () => reject(new Error("Failed to load Google API")));
+          return;
+        }
+        const s = document.createElement("script") as LoadedScriptElement;
+        s.src = src;
+        s.async = true;
+        s.defer = true;
+        s.onload = () => {
+          s._loaded = true;
+          resolve();
+        };
+        s.onerror = () => reject(new Error("Failed to load Google API"));
+        document.body.appendChild(s);
+      });
+
+    try {
+      await Promise.all([
+        loadScript("https://apis.google.com/js/api.js"),
+        loadScript("https://accounts.google.com/gsi/client"),
+      ]);
+
+      const gWin = window as unknown as GoogleApiWindow;
+      await new Promise<void>((resolve) => gWin.gapi.load("picker", resolve));
+
+      const tokenClient = gWin.google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: "https://www.googleapis.com/auth/drive.readonly",
+        callback: (tokenResponse: GoogleTokenResponse) => {
+          const accessToken = tokenResponse?.access_token;
+          if (!accessToken) {
+            toast.error("Google Drive authorization failed");
+            return;
+          }
+          const view = new gWin.google.picker.DocsView()
+            .setIncludeFolders(false)
+            .setMimeTypes("image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml");
+          const picker = new gWin.google.picker.PickerBuilder()
+            .addView(view)
+            .setOAuthToken(accessToken)
+            .setDeveloperKey(apiKey)
+            .setCallback((data: GooglePickerCallbackData) => {
+              if (data.action === gWin.google.picker.Action.PICKED) {
+                const doc = data.docs?.[0];
+                // Prefer a direct content link; fall back to url/thumb.
+                const url = doc?.url || doc?.embedUrl || doc?.thumbnailUrl;
+                if (url) {
+                  onChange(url);
+                  toast.success("Image selected from Google Drive");
+                } else {
+                  toast.error("Could not read the selected file URL");
+                }
+              }
+            })
+            .build();
+          picker.setVisible(true);
+        },
+      });
+      tokenClient.requestAccessToken({ prompt: "consent" });
+    } catch (err) {
+      toast.error("Could not open Google Drive picker", {
+        description: err instanceof Error ? err.message : "Please try again.",
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant={mode === "url" ? "default" : "outline"}
+          size="sm"
+          onClick={() => setMode("url")}
+          disabled={disabled || uploading}
+        >
+          <Link2 className="h-4 w-4 mr-1" /> Link
+        </Button>
+        <Button
+          type="button"
+          variant={mode === "upload" ? "default" : "outline"}
+          size="sm"
+          onClick={() => setMode("upload")}
+          disabled={disabled || uploading}
+        >
+          <Upload className="h-4 w-4 mr-1" /> Upload
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void pickFromGoogleDrive()}
+          disabled={disabled || uploading}
+        >
+          <HardDrive className="h-4 w-4 mr-1" /> Google Drive
+        </Button>
+      </div>
+
+      {mode === "url" ? (
+        <Input
+          id={id}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          disabled={disabled || uploading}
+        />
+      ) : (
+        <div className="flex items-center gap-3">
+          <Input
+            id={id}
+            type="file"
+            accept="image/*"
+            onChange={(e) => void handleFile(e.target.files?.[0])}
+            disabled={disabled || uploading}
+          />
+          {uploading && (
+            <span className="text-xs text-gray-500 flex items-center gap-1">
+              <Loader2 className="h-3 w-3 animate-spin" /> Uploading…
+            </span>
+          )}
+        </div>
+      )}
+
+      {value ? (
+        <div className="flex items-center gap-3">
+          <img
+            src={value}
+            alt={label}
+            className="h-14 w-14 rounded border object-cover bg-gray-50"
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).style.display = "none";
+            }}
+          />
+          <p className="text-xs text-gray-500 break-all line-clamp-2 flex-1">{value}</p>
+          <Button type="button" variant="ghost" size="sm" onClick={() => onChange("")} disabled={disabled || uploading}>
+            Remove
+          </Button>
+        </div>
+      ) : (
+        <p className="text-xs text-gray-500">Provide an image URL, upload from your device, or pick from Google Drive.</p>
+      )}
+    </div>
+  );
+}
 function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -334,27 +589,23 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="og_image">Social Preview Image URL</Label>
-                  <Input
-                    id="og_image"
-                    value={formData.og_image}
-                    placeholder="https://… (used for OG and Twitter cards)"
-                    onChange={(e) => handleFieldChange("og_image", e.target.value)}
-                    disabled={updateStorefrontMutation.isPending}
-                  />
-                </div>
+                <SeoImageField
+                  id="og_image"
+                  label="Social Preview Image"
+                  value={formData.og_image || ""}
+                  placeholder="https://… (used for OG and Twitter cards)"
+                  disabled={updateStorefrontMutation.isPending}
+                  onChange={(v) => handleFieldChange("og_image", v)}
+                />
 
-                <div className="space-y-2">
-                  <Label htmlFor="favicon">Favicon URL</Label>
-                  <Input
-                    id="favicon"
-                    value={formData.favicon}
-                    placeholder="https://… (browser tab icon)"
-                    onChange={(e) => handleFieldChange("favicon", e.target.value)}
-                    disabled={updateStorefrontMutation.isPending}
-                  />
-                </div>
+                <SeoImageField
+                  id="favicon"
+                  label="Favicon"
+                  value={formData.favicon || ""}
+                  placeholder="https://… (browser tab icon)"
+                  disabled={updateStorefrontMutation.isPending}
+                  onChange={(v) => handleFieldChange("favicon", v)}
+                />
 
                 <Separator />
 

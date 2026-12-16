@@ -39,6 +39,7 @@ export type StorefrontOrder = {
   storefront_id: string;
   storefront_name?: string | null;
   storefront_slug?: string | null;
+  item_count?: number;
   items: StorefrontOrderItem[];
 };
 

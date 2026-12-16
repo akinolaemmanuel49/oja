@@ -126,6 +126,35 @@ export function ShopProvider({ storefrontSlug, children }: ShopProviderProps) {
   const updateQuantity = useCallback(
     async (itemId: string, quantity: number) => {
       if (!storefrontId) return;
+      if (quantity < 1) {
+        // Optimistically remove when quantity drops below 1.
+        setCart((prev) => {
+          if (!prev) return prev;
+          const items = prev.items.filter((i) => i.id !== itemId);
+          const subtotal = items.reduce((s, i) => s + i.subtotal, 0);
+          return { ...prev, items, count: items.length, subtotal };
+        });
+        try {
+          const updated = await removeCartItem(storefrontId, itemId);
+          setCart(updated);
+        } catch {
+          await refreshCart();
+        }
+        return;
+      }
+
+      // Optimistic local update for snappy UI.
+      setCart((prev) => {
+        if (!prev) return prev;
+        const items = prev.items.map((i) => {
+          if (i.id !== itemId) return i;
+          const capped = Math.min(quantity, Math.max(1, i.stock_available || quantity));
+          return { ...i, quantity: capped, subtotal: capped * i.unit_price };
+        });
+        const subtotal = items.reduce((s, i) => s + i.subtotal, 0);
+        return { ...prev, items, count: items.length, subtotal };
+      });
+
       try {
         const updated = await updateCartItem(storefrontId, itemId, quantity);
         setCart(updated);
@@ -139,17 +168,35 @@ export function ShopProvider({ storefrontSlug, children }: ShopProviderProps) {
   const removeItem = useCallback(
     async (itemId: string) => {
       if (!storefrontId) return;
-      const updated = await removeCartItem(storefrontId, itemId);
-      setCart(updated);
+      // Optimistic remove.
+      setCart((prev) => {
+        if (!prev) return prev;
+        const items = prev.items.filter((i) => i.id !== itemId);
+        const subtotal = items.reduce((s, i) => s + i.subtotal, 0);
+        return { ...prev, items, count: items.length, subtotal };
+      });
+      try {
+        const updated = await removeCartItem(storefrontId, itemId);
+        setCart(updated);
+      } catch {
+        await refreshCart();
+      }
     },
-    [storefrontId],
+    [storefrontId, refreshCart],
   );
 
   const clearCartAction = useCallback(async () => {
     if (!storefrontId) return;
-    const updated = await clearCart(storefrontId);
-    setCart(updated);
-  }, [storefrontId]);
+    const prev = cart;
+    setCart((c) => (c ? { ...c, items: [], count: 0, subtotal: 0 } : c));
+    try {
+      const updated = await clearCart(storefrontId);
+      setCart(updated);
+    } catch {
+      setCart(prev);
+      await refreshCart();
+    }
+  }, [storefrontId, cart, refreshCart]);
 
   const signOut = useCallback(async () => {
     try {
