@@ -35,6 +35,8 @@ class OrderOut(BaseModel):
     shipping_fee: float
     total: float
     currency: str
+    discount_amount: float = 0
+    discount_code: Optional[str] = None
     created_at: datetime
     items: List[OrderItemOut] = []
 
@@ -78,6 +80,10 @@ class StorefrontOrderOut(BaseModel):
     payment_gateway: Optional[str] = None
     payment_domain: Optional[str] = None
     note: Optional[str] = None
+    discount_amount: float = 0
+    discount_code: Optional[str] = None
+    discount_type: Optional[str] = None
+    referral_code: Optional[str] = None
     storefront_id: UUID
     storefront_name: Optional[str] = None
     storefront_slug: Optional[str] = None
