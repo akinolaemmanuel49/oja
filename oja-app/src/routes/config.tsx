@@ -311,7 +311,7 @@ export const protectedRoutes: RouteConfig[] = [
     permissions: ["promotions:read"],
     meta: {
       title: "ọjà - Promotions",
-      description: "Manage coupons and referral codes',
+      description: "Manage coupons and referral codes",
       canonical: `${window.location.origin}${AppHref.promotionsRoute}`,
     },
   },
