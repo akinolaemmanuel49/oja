@@ -10,6 +10,9 @@ import {
   ArrowRight,
   CreditCard,
   ReceiptText,
+  TrendingUp,
+  Mail,
+  TicketPercent,
 } from "lucide-react";
 import {
   Badge,
@@ -27,6 +30,7 @@ import { AnimatedNumber, Stagger, StaggerItem } from "@oja/motion-design";
 import { useAuth } from "@/hooks/useAuth";
 import { getDashboardData } from "@/api/analytics/getDashboardData";
 import { fetchSubscription } from "@/api/billing/fetchSubscription";
+import { fetchCommerceAnalytics } from "@/api/analytics/fetchCommerceAnalytics";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import { AppHref } from "@/routes/constants";
 
@@ -49,6 +53,12 @@ export default function DashboardHome() {
     queryFn: fetchSubscription,
     enabled: Boolean(userWithPermissions?.user && canReadBilling),
     retry: false,
+  });
+
+  const { data: commerce } = useQuery({
+    queryKey: ["commerce-analytics-home"],
+    queryFn: () => fetchCommerceAnalytics({ days: 30, limit: 5 }),
+    enabled: has("analytics:read") && Boolean(userWithPermissions?.user),
   });
 
   const kpiCards = useMemo(() => {
@@ -113,6 +123,27 @@ export default function DashboardHome() {
       icon: <ReceiptText className="h-4 w-4 text-violet-600" />,
     },
     {
+      label: "Explore analytics",
+      description: "Track revenue, top products, and shopper behavior",
+      href: AppHref.analyticsRoute,
+      permission: "analytics:read",
+      icon: <TrendingUp className="h-4 w-4 text-sky-600" />,
+    },
+    {
+      label: "View mailing list",
+      description: "Manage newsletter subscribers and name collection",
+      href: AppHref.mailingListRoute,
+      permission: "marketing:read",
+      icon: <Mail className="h-4 w-4 text-pink-600" />,
+    },
+    {
+      label: "Create a promotion",
+      description: "Launch coupons, referral codes, and discounts",
+      href: AppHref.promotionsRoute,
+      permission: "promotions:read",
+      icon: <TicketPercent className="h-4 w-4 text-indigo-600" />,
+    },
+    {
       label: "Manage billing & plan",
       description: "Monitor resource quotas and switch subscription tiers",
       href: AppHref.billingRoute,
@@ -174,6 +205,52 @@ export default function DashboardHome() {
           </StaggerItem>
         ))}
       </Stagger>
+
+      {has("analytics:read") && commerce && (
+        <Card className="border-border/80">
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4" /> Commerce pulse
+              </CardTitle>
+              <CardDescription>Paid orders and revenue in the last 30 days.</CardDescription>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(AppHref.analyticsRoute)}
+            >
+              Full analytics <ArrowRight className="ml-1 h-3.5 w-3.5" />
+            </Button>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <p className="text-2xl font-semibold">
+                {new Intl.NumberFormat("en-NG", {
+                  style: "currency",
+                  currency: "NGN",
+                  maximumFractionDigits: 0,
+                }).format(commerce.summary.revenue)}
+              </p>
+              <p className="text-xs text-muted-foreground">Revenue</p>
+            </div>
+            <div>
+              <p className="text-2xl font-semibold">{commerce.summary.paid_orders}</p>
+              <p className="text-xs text-muted-foreground">Paid orders</p>
+            </div>
+            <div>
+              <p className="text-2xl font-semibold">
+                {new Intl.NumberFormat("en-NG", {
+                  style: "currency",
+                  currency: "NGN",
+                  maximumFractionDigits: 0,
+                }).format(commerce.summary.average_order_value)}
+              </p>
+              <p className="text-xs text-muted-foreground">Average order value</p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Main Split: Quick Actions + Workspace Plan */}
       <div className="grid gap-6 lg:grid-cols-3">

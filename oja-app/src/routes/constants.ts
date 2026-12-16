@@ -33,6 +33,9 @@ export const ProtectedHref = {
   productsRoute: "/products",
   createProductRoute: "/products/create",
   editProductRoute: (productId = ":id") => `/products/${productId}/edit`,
+  analyticsRoute: "/analytics",
+  mailingListRoute: "/marketing/mailing-list",
+  promotionsRoute: "/promotions",
   billingRoute: "/billing",
   settingsRoute: "/settings",
 };

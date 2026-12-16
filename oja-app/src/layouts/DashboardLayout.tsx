@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  BarChart3,
   Home,
   Store,
   Package,
@@ -10,6 +11,8 @@ import {
   Users,
   Group,
   CreditCard,
+  Mail,
+  TicketPercent,
   Plus,
 } from "lucide-react";
 import { CommandPalette, type CommandPaletteItem } from "@oja/ui";
@@ -83,6 +86,33 @@ export const DashboardLayout = () => {
         permission: "customers:read",
         icon: <Contact className="h-3.5 w-3.5" />,
         onSelect: () => navigate(AppHref.customersRoute),
+      },
+      {
+        id: "nav-analytics",
+        label: "Analytics",
+        description: "Sales, products, and shopper behavior",
+        group: "Navigation",
+        permission: "analytics:read",
+        icon: <BarChart3 className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.analyticsRoute),
+      },
+      {
+        id: "nav-mailing-list",
+        label: "Mailing List",
+        description: "Newsletter subscribers and signups",
+        group: "Navigation",
+        permission: "marketing:read",
+        icon: <Mail className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.mailingListRoute),
+      },
+      {
+        id: "nav-promotions",
+        label: "Promotions",
+        description: "Coupons, referral codes, and discounts",
+        group: "Navigation",
+        permission: "promotions:read",
+        icon: <TicketPercent className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(AppHref.promotionsRoute),
       },
       {
         id: "nav-users",
