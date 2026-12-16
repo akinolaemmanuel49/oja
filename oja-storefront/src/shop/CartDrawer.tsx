@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Button, Input, Label, Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, toast } from "@oja/ui";
 import { Minus, Plus, ShoppingCart, Trash2, User, Tag } from "lucide-react";
@@ -37,10 +37,7 @@ export function CartDrawer() {
   const items = cart?.items ?? [];
   const subtotal = cart?.subtotal ?? 0;
   const count = items.reduce((n, i) => n + i.quantity, 0) ?? cart?.count ?? 0;
-
-  useEffect(() => {
-    if (promo && promo.total > subtotal) setPromo(null);
-  }, [subtotal, promo]);
+  const activePromo = promo && promo.total <= subtotal ? promo : null;
 
   const applyPromo = async () => {
     if (!storefrontId || !promoInput.trim() || validatingPromo) return;
@@ -68,7 +65,7 @@ export function CartDrawer() {
   const handleCheckout = async () => {
     setCheckingOut(true);
     try {
-      const code = promo?.code;
+      const code = activePromo?.code;
       if (customer) {
         await placeOrder(undefined, code);
       } else {
@@ -193,10 +190,10 @@ export function CartDrawer() {
                   {validatingPromo ? "Checking" : "Apply"}
                 </Button>
               </div>
-              {promo && (
+              {activePromo && (
                 <div className="mt-2 flex items-center justify-between text-xs">
                   <span className="text-emerald-600">
-                    {promo.code} · {promo.message}
+                    {activePromo.code} · {activePromo.message}
                   </span>
                   <button
                     type="button"
@@ -213,16 +210,16 @@ export function CartDrawer() {
               <span className="text-gray-500">Subtotal</span>
               <span className="font-semibold text-base">₦{subtotal.toLocaleString()}</span>
             </div>
-            {promo && (
+            {activePromo && (
               <div className="flex items-center justify-between text-sm mb-1 text-emerald-600">
-                <span>Discount ({promo.kind})</span>
-                <span>-₦{promo.discount_amount.toLocaleString()}</span>
+                <span>Discount ({activePromo.kind})</span>
+                <span>-₦{activePromo.discount_amount.toLocaleString()}</span>
               </div>
             )}
             <div className="flex items-center justify-between text-sm mb-2 font-semibold">
               <span>Total</span>
               <span className="text-base">
-                ₦{(promo ? promo.total : subtotal).toLocaleString()}
+                ₦{(activePromo ? activePromo.total : subtotal).toLocaleString()}
               </span>
             </div>
 
