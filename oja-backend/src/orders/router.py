@@ -43,6 +43,8 @@ def _build_order_out(row: dict) -> OrderOut:
         shipping_fee=float(row["shipping_fee"] or 0),
         total=float(row["total"] or 0),
         currency=row["currency"],
+        discount_amount=float(row.get("discount_amount") or 0),
+        discount_code=row.get("discount_code"),
         created_at=row["created_at"],
         items=items,
     )
@@ -52,6 +54,7 @@ def _build_order_out(row: dict) -> OrderOut:
 async def checkout(
     storefront_id: str,
     guest: Optional[CheckoutGuest] = None,
+    discount_code: Optional[str] = Query(None, description="Coupon or referral code"),
     request: Request = None,
     db: AsyncSession = Depends(get_db),
     customer=Depends(get_customer_or_none),
@@ -81,6 +84,7 @@ async def checkout(
             device_id,
             str(guest.email) if guest else None,
             guest.name if guest else None,
+            discount_code,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e

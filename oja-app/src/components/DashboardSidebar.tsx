@@ -1,4 +1,5 @@
 import {
+  Activity,
   Home,
   Users,
   Package,
@@ -7,6 +8,8 @@ import {
   ReceiptText,
   Contact,
   CreditCard,
+  Mail,
+  TicketPercent,
   Sparkles,
 } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
@@ -77,6 +80,32 @@ const NAV_GROUPS: NavGroup[] = [
         href: AppHref.customersRoute,
         permission: "customers:read",
         ariaLabel: "Customers",
+      },
+    ],
+  },
+  {
+    heading: "Growth",
+    items: [
+      {
+        icon: Activity,
+        label: "Analytics",
+        href: AppHref.analyticsRoute,
+        permission: "analytics:read",
+        ariaLabel: "Analytics",
+      },
+      {
+        icon: Mail,
+        label: "Mailing List",
+        href: AppHref.mailingListRoute,
+        permission: "marketing:read",
+        ariaLabel: "Mailing List",
+      },
+      {
+        icon: TicketPercent,
+        label: "Promotions",
+        href: AppHref.promotionsRoute,
+        permission: "promotions:read",
+        ariaLabel: "Promotions",
       },
     ],
   },

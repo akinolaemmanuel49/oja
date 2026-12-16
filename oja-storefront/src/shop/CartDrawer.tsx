@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Button, Input, Label, Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@oja/ui";
-import { Minus, Plus, ShoppingCart, Trash2, User } from "lucide-react";
+import { Button, Input, Label, Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, toast } from "@oja/ui";
+import { Minus, Plus, ShoppingCart, Trash2, User, Tag } from "lucide-react";
 import { useShop } from "@/hooks/useShop";
+import { validateDiscount } from "@/shop/api";
 
 export function CartDrawer() {
   const {
     cart,
     cartLoading,
+    storefrontId,
     customer,
     isCartOpen,
     setCartOpen,
@@ -22,19 +24,53 @@ export function CartDrawer() {
   const [guestEmail, setGuestEmail] = useState("");
   const [guestName, setGuestName] = useState("");
   const [checkingOut, setCheckingOut] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [promo, setPromo] = useState<{
+    code: string;
+    kind: string;
+    discount_amount: number;
+    total: number;
+    message: string;
+  } | null>(null);
+  const [validatingPromo, setValidatingPromo] = useState(false);
 
   const items = cart?.items ?? [];
   const subtotal = cart?.subtotal ?? 0;
   const count = items.reduce((n, i) => n + i.quantity, 0) ?? cart?.count ?? 0;
+  const activePromo = promo && promo.total <= subtotal ? promo : null;
+
+  const applyPromo = async () => {
+    if (!storefrontId || !promoInput.trim() || validatingPromo) return;
+    setValidatingPromo(true);
+    try {
+      const result = await validateDiscount({
+        storefrontId,
+        code: promoInput.trim(),
+        subtotal,
+      });
+      if (!result.valid) {
+        setPromo(null);
+        toast.error(result.message);
+        return;
+      }
+      setPromo(result);
+      toast.success(result.message);
+    } catch {
+      toast.error("Could not validate that code. Please try again.");
+    } finally {
+      setValidatingPromo(false);
+    }
+  };
 
   const handleCheckout = async () => {
     setCheckingOut(true);
     try {
+      const code = activePromo?.code;
       if (customer) {
-        await placeOrder();
+        await placeOrder(undefined, code);
       } else {
-        if (!guestEmail || !guestEmail.includes("@")) return;
-        await placeOrder({ email: guestEmail, name: guestName || undefined });
+        if (!guestEmail?.includes("@")) return;
+        await placeOrder({ email: guestEmail, name: guestName || undefined }, code);
       }
     } finally {
       setCheckingOut(false);
@@ -133,9 +169,58 @@ export function CartDrawer() {
 
         {items.length > 0 && (
           <SheetFooter>
-            <div className="flex items-center justify-between text-sm mb-2">
+            <div className="mb-3 rounded-lg border border-gray-200 p-3">
+              <Label htmlFor="promo-code" className="text-xs text-gray-500">
+                Coupon or referral code
+              </Label>
+              <div className="mt-1.5 flex gap-2">
+                <Input
+                  id="promo-code"
+                  value={promoInput}
+                  onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                  placeholder="e.g. SAVE10"
+                  className="uppercase"
+                />
+                <Button
+                  variant="outline"
+                  onClick={() => void applyPromo()}
+                  disabled={validatingPromo || !promoInput.trim()}
+                >
+                  <Tag className="mr-1.5 h-3.5 w-3.5" />
+                  {validatingPromo ? "Checking" : "Apply"}
+                </Button>
+              </div>
+              {activePromo && (
+                <div className="mt-2 flex items-center justify-between text-xs">
+                  <span className="text-emerald-600">
+                    {activePromo.code} · {activePromo.message}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-gray-400 hover:text-gray-700"
+                    onClick={() => { setPromo(null); setPromoInput(""); }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between text-sm mb-1">
               <span className="text-gray-500">Subtotal</span>
               <span className="font-semibold text-base">₦{subtotal.toLocaleString()}</span>
+            </div>
+            {activePromo && (
+              <div className="flex items-center justify-between text-sm mb-1 text-emerald-600">
+                <span>Discount ({activePromo.kind})</span>
+                <span>-₦{activePromo.discount_amount.toLocaleString()}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between text-sm mb-2 font-semibold">
+              <span>Total</span>
+              <span className="text-base">
+                ₦{(activePromo ? activePromo.total : subtotal).toLocaleString()}
+              </span>
             </div>
 
             {!customer && (
@@ -170,7 +255,7 @@ export function CartDrawer() {
               </Button>
               <Button
                 className="flex-1"
-                disabled={checkingOut || (!customer && (!guestEmail || !guestEmail.includes("@")))}
+                disabled={checkingOut || (!customer && (!guestEmail?.includes("@")))}
                 onClick={() => void handleCheckout()}
               >
                 {checkingOut ? "Processing…" : "Checkout"}

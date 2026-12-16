@@ -2607,13 +2607,18 @@ function NewsletterWidget({
   node: CanvasNode;
   region: CanvasRegion;
 }) {
-  const { theme, breakpoint, editor } = useRuntime();
+  const { adapter, theme, breakpoint, editor } = useRuntime();
   const isMobile = breakpoint === "mobile";
   const [email, setEmail] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const title = String(node.props.title ?? "Join Our List");
   const subtitle = String(node.props.subtitle ?? "");
   const placeholder = String(node.props.placeholder ?? "you@domain.com");
   const buttonText = String(node.props.buttonText ?? "Subscribe");
+  const collectNames = Boolean(node.props.collectNames ?? false);
+  const successMessage = String(node.props.successMessage ?? "Thanks for subscribing!");
 
   return (
     <div className="text-center space-y-3">
@@ -2640,17 +2645,64 @@ function NewsletterWidget({
         </p>
       )}
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (!email.trim()) return;
-          toast.success("Subscribed!");
-          setEmail("");
+          if (!email.trim() || submitting) return;
+          setSubmitting(true);
+          try {
+            if (adapter.mode !== "studio" && adapter.onSubscribe) {
+              await adapter.onSubscribe({
+                email: email.trim(),
+                first_name: collectNames ? firstName.trim() || undefined : undefined,
+                last_name: collectNames ? lastName.trim() || undefined : undefined,
+              });
+            }
+            if (adapter.onTrackEvent) {
+              await adapter.onTrackEvent({
+                event_type: "subscribe",
+                metadata: { source: "newsletter", collect_names: collectNames },
+              });
+            }
+            toast.success(successMessage);
+            setEmail("");
+            setFirstName("");
+            setLastName("");
+          } catch (err) {
+            toast.error(
+              err instanceof Error ? err.message : "Could not subscribe. Please try again.",
+            );
+          } finally {
+            setSubmitting(false);
+          }
         }}
         className={cn(
           "pt-2 flex gap-2 max-w-md mx-auto",
           isMobile ? "flex-col" : "flex-row",
+          collectNames && "flex-wrap",
         )}
       >
+        {collectNames && (
+          <div className={cn("grid gap-2 w-full", isMobile ? "grid-cols-1" : "grid-cols-2")}>
+            <input
+              type="text"
+              value={firstName}
+              onChange={(e) => setFirstName(e.target.value)}
+              placeholder="First name (optional)"
+              className="h-11 w-full bg-white px-4 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
+              style={resolvePartCss(node, "firstName", { borderRadius: theme.radius })}
+              {...partStudioAttrs(node, region, "firstName", "First Name Input", editor)}
+            />
+            <input
+              type="text"
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+              placeholder="Last name (optional)"
+              className="h-11 w-full bg-white px-4 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
+              style={resolvePartCss(node, "lastName", { borderRadius: theme.radius })}
+              {...partStudioAttrs(node, region, "lastName", "Last Name Input", editor)}
+            />
+          </div>
+        )}
         <input
           type="email"
           required
@@ -2663,14 +2715,15 @@ function NewsletterWidget({
         />
         <button
           type="submit"
-          className="h-11 px-6 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+          disabled={submitting}
+          className="h-11 px-6 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
           style={resolvePartCss(node, "button", {
             backgroundColor: theme.colors.accent,
             borderRadius: theme.radius,
           })}
           {...partStudioAttrs(node, region, "button", "Submit Button", editor)}
         >
-          {buttonText}
+          {submitting ? "Please wait…" : buttonText}
         </button>
       </form>
     </div>

@@ -197,6 +197,16 @@ export interface StorefrontAdapter {
   isSignedIn?: boolean;
   onOpenCart?: () => void;
   onOpenAccount?: () => void;
+  onSubscribe?: (input: {
+    email: string;
+    first_name?: string;
+    last_name?: string;
+  }) => Promise<void> | void;
+  onTrackEvent?: (event: {
+    event_type: string;
+    product_id?: string;
+    metadata?: Record<string, unknown>;
+  }) => Promise<void> | void;
 }
 
 export type CanvasRegion = "header" | "page" | "footer";

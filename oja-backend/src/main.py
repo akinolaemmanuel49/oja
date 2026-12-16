@@ -18,10 +18,12 @@ from src.core.logging import configure_logging
 from src.customers.router import customer_router
 from src.database.engine import engine
 from src.groups.router import group_router
+from src.mailing.router import mailing_router
 from src.middleware.rate_limit import RateLimitMiddleware
 from src.middleware.request_context import RequestContextMiddleware
 from src.middleware.wildcard_cors_middleware import WildcardCORSMiddleware
 from src.orders.router import order_router
+from src.promotions.router import promotions_router
 from src.payments.router import payment_router
 from src.payments.webhooks import webhook_router
 from src.permissions.router import permissions_router
@@ -166,6 +168,8 @@ app.include_router(products_router, dependencies=[Depends(get_db)])
 app.include_router(group_router, dependencies=[Depends(get_db)])
 # Analytics routes
 app.include_router(analytics_router, dependencies=[Depends(get_db)])
+app.include_router(mailing_router, dependencies=[Depends(get_db)])
+app.include_router(promotions_router, dependencies=[Depends(get_db)])
 # Storefront Products routes
 app.include_router(storefront_products_router, dependencies=[Depends(get_db)])
 # Storefront Public routes

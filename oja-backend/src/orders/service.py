@@ -63,12 +63,14 @@ INSERT_ORDER_QUERY = text("""
     INSERT INTO orders (
         tenant_id, storefront_id, customer_id, order_number, status,
         subtotal, shipping_fee, total, currency, payment_gateway,
-        payment_reference, customer_email, customer_name, created_at, updated_at
+        payment_reference, customer_email, customer_name, discount_amount,
+        discount_code, discount_type, referral_code, created_at, updated_at
     )
     VALUES (
         :tenant_id, :storefront_id, :customer_id, :order_number, :status,
         :subtotal, :shipping_fee, :total, :currency, :payment_gateway,
-        :payment_reference, :customer_email, :customer_name, NOW(), NOW()
+        :payment_reference, :customer_email, :customer_name, :discount_amount,
+        :discount_code, :discount_type, :referral_code, NOW(), NOW()
     )
     RETURNING id, order_number, status, subtotal, shipping_fee, total, currency,
               customer_email, created_at
@@ -136,7 +138,7 @@ DECREMENT_VARIANT_STOCK_QUERY = text("""
 
 LIST_ORDERS_QUERY = text("""
     SELECT id, order_number, status, subtotal, shipping_fee, total, currency,
-           created_at
+           discount_amount, discount_code, created_at
     FROM orders
     WHERE storefront_id = :storefront_id AND customer_id = :customer_id
     ORDER BY created_at DESC
@@ -144,7 +146,7 @@ LIST_ORDERS_QUERY = text("""
 
 LIST_PLATFORM_ORDERS_QUERY = text("""
     SELECT o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
-           o.currency, o.created_at, sf.slug AS storefront_slug,
+           o.currency, o.discount_amount, o.discount_code, o.created_at, sf.slug AS storefront_slug,
            sf.name AS storefront_name
     FROM orders o
     INNER JOIN customers c ON c.id = o.customer_id
@@ -157,6 +159,7 @@ LIST_TENANT_ORDERS_QUERY = text("""
     SELECT o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
            o.currency, o.created_at, o.updated_at, o.customer_email,
            o.customer_name, o.payment_reference, o.payment_gateway, o.note,
+           o.discount_amount, o.discount_code, o.discount_type,
            o.payment_domain, o.storefront_id, sf.name AS storefront_name,
            sf.slug AS storefront_slug,
            COALESCE((
@@ -175,6 +178,7 @@ GET_STOREFRONT_ORDER_DETAIL_QUERY = text("""
     SELECT o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
            o.currency, o.created_at, o.updated_at, o.customer_email,
            o.customer_name, o.payment_reference, o.payment_gateway, o.note,
+           o.discount_amount, o.discount_code, o.discount_type, o.referral_code,
            o.payment_domain, o.storefront_id, sf.name AS storefront_name,
            sf.slug AS storefront_slug
     FROM orders o
@@ -191,6 +195,7 @@ UPDATE_ORDER_STATUS_QUERY = text("""
     RETURNING o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
               o.currency, o.created_at, o.updated_at, o.customer_email,
               o.customer_name, o.payment_reference, o.payment_gateway, o.note,
+              o.discount_amount, o.discount_code, o.discount_type, o.referral_code,
               o.payment_domain, o.storefront_id, sf.name AS storefront_name,
               sf.slug AS storefront_slug
 """)
@@ -293,6 +298,7 @@ async def checkout_service(
     device_id: Optional[str],
     guest_email: Optional[str] = None,
     guest_name: Optional[str] = None,
+    discount_code: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Convert the current cart into a pending order and start payment.
@@ -346,10 +352,6 @@ async def checkout_service(
             }
         )
 
-    subtotal = round(subtotal, 2)
-    shipping_fee = 0.0
-    total = round(subtotal + shipping_fee, 2)
-
     email = guest_email or ""
     name = guest_name
     if customer_id:
@@ -368,6 +370,24 @@ async def checkout_service(
             name = " ".join(
                 n for n in (customer_row["first_name"], customer_row["last_name"]) if n
             ) or None
+
+    subtotal = round(subtotal, 2)
+    shipping_fee = 0.0
+
+    discount_amount = 0.0
+    discount_type = None
+    if discount_code:
+        from src.promotions.service import validate_discount_service
+        discounted = await validate_discount_service(
+            db, storefront_id, discount_code, subtotal, customer_id, email
+        )
+        if discounted["valid"]:
+            discount_amount = discounted["discount_amount"]
+            discount_type = discounted["kind"]
+        else:
+            raise ValueError(discounted["message"])
+
+    total = round(max(0, subtotal - discount_amount) + shipping_fee, 2)
 
     callback_url = (
         f"{settings.FRONTEND_STOREFRONT_URL}/payment-callback"
@@ -405,6 +425,10 @@ async def checkout_service(
                 "payment_reference": payment.get("reference") or order_number,
                 "customer_email": email,
                 "customer_name": name,
+                "discount_amount": discount_amount,
+                "discount_code": discount_code.upper() if discount_code else None,
+                "discount_type": discount_type,
+                "referral_code": discount_code.upper() if discount_type == "referral" and discount_code else None,
             },
         )
         order_row = order_result.mappings().first()
@@ -417,12 +441,46 @@ async def checkout_service(
                 {"order_id": order_row["id"], **item},
             )
 
+        if discount_code and discount_type:
+            from src.promotions.service import record_redemption_service
+            discounted = await validate_discount_service(
+                db, storefront_id, discount_code, subtotal, customer_id, email
+            )
+            await record_redemption_service(
+                db, {**discounted, "discount_amount": discount_amount},
+                str(order_row["id"]), customer_id, email or guest_email,
+            )
+
         await db.execute(DELETE_CART_ITEMS_QUERY, {"cart_id": cart_id})
         await db.execute(DELETE_CART_QUERY, {"cart_id": cart_id})
         await db.commit()
     except Exception:
         await db.rollback()
         raise
+
+    # Record a purchase analytics event (best-effort; must not break checkout).
+    try:
+        from src.analytics.service import record_event_service
+        await record_event_service(
+            db,
+            storefront_id,
+            "purchase",
+            product_id=str(order_item_rows[0]["product_id"]) if order_item_rows else None,
+            session_id=device_id,
+            metadata={
+                "order_id": str(order_row["id"]),
+                "order_number": order_number,
+                "total": total,
+                "discount_amount": discount_amount,
+                "discount_code": discount_code.upper() if discount_code else None,
+                "items": [
+                    {"product_id": str(i["product_id"]), "quantity": i["quantity"]}
+                    for i in order_item_rows
+                ],
+            },
+        )
+    except Exception as exc:
+        logger.warning("Could not record purchase analytics event: %s", exc)
 
     # In development (or when payment auto-verifies), finalize immediately.
     if payment.get("dev_mock") == "true":
