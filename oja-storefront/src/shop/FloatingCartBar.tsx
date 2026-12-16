@@ -69,8 +69,8 @@ export function FloatingCartBar() {
       >
         <ShoppingCart className="h-5 w-5" />
         {count > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-red-500 text-[11px] font-bold flex items-center justify-center">
-            {count > 99 ? "99+" : count}
+          <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-red-500 text-[11px] font-bold leading-none flex items-center justify-center ring-2 ring-white">
+            {count > 9 ? "9+" : count}
           </span>
         )}
       </button>
