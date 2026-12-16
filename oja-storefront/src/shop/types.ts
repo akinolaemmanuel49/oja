@@ -51,7 +51,9 @@ export interface OrderItemOut {
   variant_id?: string | null;
   product_name: string;
   variant_label?: string | null;
+  main_image_url?: string | null;
   unit_price: number;
+  current_unit_price?: number | null;
   quantity: number;
   subtotal: number;
 }
