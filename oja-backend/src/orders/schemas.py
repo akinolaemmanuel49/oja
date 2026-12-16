@@ -81,6 +81,7 @@ class StorefrontOrderOut(BaseModel):
     storefront_id: UUID
     storefront_name: Optional[str] = None
     storefront_slug: Optional[str] = None
+    item_count: int = 0
     items: List[OrderItemOut] = []
 
 

@@ -158,7 +158,10 @@ LIST_TENANT_ORDERS_QUERY = text("""
            o.currency, o.created_at, o.updated_at, o.customer_email,
            o.customer_name, o.payment_reference, o.payment_gateway, o.note,
            o.payment_domain, o.storefront_id, sf.name AS storefront_name,
-           sf.slug AS storefront_slug
+           sf.slug AS storefront_slug,
+           COALESCE((
+               SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id
+           ), 0) AS item_count
     FROM orders o
     INNER JOIN storefronts sf ON sf.id = o.storefront_id
     WHERE sf.tenant_id = :tenant_id
