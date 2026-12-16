@@ -72,7 +72,7 @@ export function CartDrawer() {
       if (customer) {
         await placeOrder(undefined, code);
       } else {
-        if (!guestEmail || !guestEmail.includes("@")) return;
+        if (!guestEmail?.includes("@")) return;
         await placeOrder({ email: guestEmail, name: guestName || undefined }, code);
       }
     } finally {
@@ -258,7 +258,7 @@ export function CartDrawer() {
               </Button>
               <Button
                 className="flex-1"
-                disabled={checkingOut || (!customer && (!guestEmail || !guestEmail.includes("@")))}
+                disabled={checkingOut || (!customer && (!guestEmail?.includes("@")))}
                 onClick={() => void handleCheckout()}
               >
                 {checkingOut ? "Processing…" : "Checkout"}
