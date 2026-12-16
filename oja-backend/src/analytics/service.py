@@ -81,7 +81,7 @@ SALES_SERIES = text("""
            COALESCE(SUM(total), 0)::float AS revenue
     FROM orders
     WHERE storefront_id = :storefront_id
-      AND created_at >= NOW() - CAST(:days || ' days' AS interval)
+      AND created_at >= NOW() - (:days * INTERVAL '1 day')
       AND status IN ('paid', 'processing', 'completed')
     GROUP BY 1
     ORDER BY 1
@@ -94,7 +94,7 @@ SALES_SERIES_TENANT = text("""
     FROM orders o
     INNER JOIN storefronts sf ON sf.id = o.storefront_id
     WHERE sf.tenant_id = :tenant_id
-      AND o.created_at >= NOW() - CAST(:days || ' days' AS interval)
+      AND o.created_at >= NOW() - (:days * INTERVAL '1 day')
       AND o.status IN ('paid', 'processing', 'completed')
     GROUP BY 1
     ORDER BY 1
@@ -113,7 +113,7 @@ TOP_PRODUCTS = text("""
     INNER JOIN storefronts sf ON sf.id = o.storefront_id
     WHERE sf.tenant_id = :tenant_id
       AND (CAST(:storefront_id AS uuid) IS NULL OR o.storefront_id = :storefront_id)
-      AND o.created_at >= NOW() - CAST(:days || ' days' AS interval)
+      AND o.created_at >= NOW() - (:days * INTERVAL '1 day')
       AND o.status IN ('paid', 'processing', 'completed')
     GROUP BY p.id, p.name, p.main_image_url
     ORDER BY revenue DESC
@@ -127,7 +127,7 @@ RECENT_EVENTS = text("""
     LEFT JOIN products p ON p.id = e.product_id
     WHERE sf.tenant_id = :tenant_id
       AND (CAST(:storefront_id AS uuid) IS NULL OR e.storefront_id = :storefront_id)
-      AND e.created_at >= NOW() - CAST(:days || ' days' AS interval)
+      AND e.created_at >= NOW() - (:days * INTERVAL '1 day')
     ORDER BY e.created_at DESC
     LIMIT :limit
 """)
@@ -142,7 +142,7 @@ SUMMARY = text("""
     INNER JOIN storefronts sf ON sf.id = o.storefront_id
     WHERE sf.tenant_id = :tenant_id
       AND (CAST(:storefront_id AS uuid) IS NULL OR o.storefront_id = :storefront_id)
-      AND o.created_at >= NOW() - CAST(:days || ' days' AS interval)
+      AND o.created_at >= NOW() - (:days * INTERVAL '1 day')
 """)
 
 VIEW_COUNTS = text("""
@@ -152,7 +152,7 @@ VIEW_COUNTS = text("""
     WHERE sf.tenant_id = :tenant_id
       AND (CAST(:storefront_id AS uuid) IS NULL OR e.storefront_id = :storefront_id)
       AND e.event_type = 'product_view'
-      AND e.created_at >= NOW() - CAST(:days || ' days' AS interval)
+      AND e.created_at >= NOW() - (:days * INTERVAL '1 day')
       AND e.product_id IS NOT NULL
     GROUP BY e.product_id
     ORDER BY views DESC
@@ -230,15 +230,25 @@ async def record_event_service(db: AsyncSession, storefront_id: str, event_type:
 
 
 async def get_commerce_analytics_service(db: AsyncSession, tenant_id: str, storefront_id=None, days=30, limit=10):
-    params = {"tenant_id": tenant_id, "storefront_id": storefront_id, "days": days, "limit": limit}
-    summary = (await db.execute(SUMMARY, params)).mappings().first()
-    series = (await db.execute(SALES_SERIES_TENANT if storefront_id is None else SALES_SERIES,
-                               {"tenant_id": tenant_id, "storefront_id": storefront_id, "days": days})).mappings().all()
-    top_products = (await db.execute(TOP_PRODUCTS, params)).mappings().all()
-    recent_events = (await db.execute(RECENT_EVENTS, params)).mappings().all()
-    views = (await db.execute(VIEW_COUNTS, params)).mappings().all()
+    base = {"tenant_id": tenant_id, "storefront_id": storefront_id, "days": int(days)}
+    summary = (await db.execute(SUMMARY, base)).mappings().first()
+    series_params = (
+        {"tenant_id": tenant_id, "days": int(days)}
+        if storefront_id is None
+        else {"storefront_id": storefront_id, "days": int(days)}
+    )
+    series = (await db.execute(
+        SALES_SERIES_TENANT if storefront_id is None else SALES_SERIES,
+        series_params,
+    )).mappings().all()
+    list_params = {**base, "limit": int(limit)}
+    top_products = (await db.execute(TOP_PRODUCTS, list_params)).mappings().all()
+    recent_events = (await db.execute(RECENT_EVENTS, list_params)).mappings().all()
+    views = (await db.execute(VIEW_COUNTS, list_params)).mappings().all()
     return {
-        "summary": dict(summary),
+        "summary": dict(summary) if summary else {
+            "paid_orders": 0, "revenue": 0, "customers": 0, "average_order_value": 0,
+        },
         "sales_series": [dict(r) for r in series],
         "top_products": [dict(r) for r in top_products],
         "most_viewed": [dict(r) for r in views],
