@@ -22,7 +22,9 @@ class OrderItemOut(BaseModel):
     variant_id: Optional[UUID] = None
     product_name: str
     variant_label: Optional[str] = None
+    main_image_url: Optional[str] = None
     unit_price: float
+    current_unit_price: Optional[float] = None
     quantity: int
     subtotal: float
 
