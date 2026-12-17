@@ -55,11 +55,14 @@ const CustomersPage = lazy(
 const AnalyticsPage = lazy(
   () => import("@/pages/dashboard/analytics/AnalyticsPage"),
 );
-const MailingListPage = lazy(
-  () => import("@/pages/dashboard/marketing/MailingListPage"),
+const ChannelsPage = lazy(
+  () => import("@/pages/dashboard/marketing/ChannelsPage"),
 );
 const PromotionsPage = lazy(
   () => import("@/pages/dashboard/promotions/PromotionsPage"),
+);
+const SupportPage = lazy(
+  () => import("@/pages/dashboard/support/SupportPage"),
 );
 const BillingPage = lazy(
   () => import("@/pages/dashboard/billing/BillingPage"),
@@ -296,12 +299,22 @@ export const protectedRoutes: RouteConfig[] = [
     },
   },
   {
-    path: AppHref.mailingListRoute,
-    element: <MailingListPage />,
+    path: AppHref.channelsRoute,
+    element: <ChannelsPage />,
     permissions: ["marketing:read"],
     meta: {
-      title: "ọjà - Mailing List",
-      description: "Manage newsletter subscribers",
+      title: "ọjà - Channels",
+      description: "Email broadcasts, social share kits, and connected channels",
+      canonical: `${window.location.origin}${AppHref.channelsRoute}`,
+    },
+  },
+  {
+    path: AppHref.mailingListRoute,
+    element: <ChannelsPage />,
+    permissions: ["marketing:read"],
+    meta: {
+      title: "ọjà - Channels",
+      description: "Email broadcasts, social share kits, and audience",
       canonical: `${window.location.origin}${AppHref.mailingListRoute}`,
     },
   },
@@ -313,6 +326,16 @@ export const protectedRoutes: RouteConfig[] = [
       title: "ọjà - Promotions",
       description: "Manage coupons and referral codes",
       canonical: `${window.location.origin}${AppHref.promotionsRoute}`,
+    },
+  },
+  {
+    path: AppHref.supportRoute,
+    element: <SupportPage />,
+    permissions: ["orders:read"],
+    meta: {
+      title: "ọjà - Support",
+      description: "Customer support inbox across storefronts",
+      canonical: `${window.location.origin}${AppHref.supportRoute}`,
     },
   },
   // Customers

@@ -8,7 +8,8 @@ import {
   ReceiptText,
   Contact,
   CreditCard,
-  Mail,
+  LifeBuoy,
+  Megaphone,
   TicketPercent,
   Sparkles,
 } from "lucide-react";
@@ -81,6 +82,13 @@ const NAV_GROUPS: NavGroup[] = [
         permission: "customers:read",
         ariaLabel: "Customers",
       },
+      {
+        icon: LifeBuoy,
+        label: "Support",
+        href: AppHref.supportRoute,
+        permission: "orders:read",
+        ariaLabel: "Support",
+      },
     ],
   },
   {
@@ -94,11 +102,11 @@ const NAV_GROUPS: NavGroup[] = [
         ariaLabel: "Analytics",
       },
       {
-        icon: Mail,
-        label: "Mailing List",
-        href: AppHref.mailingListRoute,
+        icon: Megaphone,
+        label: "Channels",
+        href: AppHref.channelsRoute,
         permission: "marketing:read",
-        ariaLabel: "Mailing List",
+        ariaLabel: "Channels",
       },
       {
         icon: TicketPercent,
