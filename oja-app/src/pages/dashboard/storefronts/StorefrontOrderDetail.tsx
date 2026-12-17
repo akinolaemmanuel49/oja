@@ -286,6 +286,21 @@ export default function StorefrontOrderDetail() {
                     <span>Shipping</span>
                     <span>{formatMoney(order.shipping_fee, order.currency)}</span>
                   </div>
+                  {(Number(order.discount_amount) > 0 ||
+                    Boolean(order.discount_code) ||
+                    Boolean(order.referral_code)) && (
+                    <div className="flex justify-between text-emerald-600">
+                      <span>
+                        {order.discount_type === "referral" || order.referral_code
+                          ? "Referral"
+                          : "Coupon"}
+                        {order.discount_code || order.referral_code
+                          ? ` (${order.discount_code || order.referral_code})`
+                          : ""}
+                      </span>
+                      <span>-{formatMoney(order.discount_amount, order.currency)}</span>
+                    </div>
+                  )}
                   <Separator className="my-2" />
                   <div className="flex justify-between text-base font-semibold text-gray-900">
                     <span>Total</span>

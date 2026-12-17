@@ -95,10 +95,14 @@ export default function StorefrontOrders() {
       list = list.filter((o) => {
         const email = o.customer_email ?? "";
         const name = o.customer_name ?? "";
+        const discountCode = o.discount_code ?? "";
+        const referralCode = o.referral_code ?? "";
         return (
           o.order_number.toLowerCase().includes(search) ||
           email.toLowerCase().includes(search) ||
-          name.toLowerCase().includes(search)
+          name.toLowerCase().includes(search) ||
+          discountCode.toLowerCase().includes(search) ||
+          referralCode.toLowerCase().includes(search)
         );
       });
     }
@@ -344,8 +348,25 @@ export default function StorefrontOrders() {
                           <td className="px-4 py-4 text-sm text-gray-600">
                             {order.items.length} {order.items.length === 1 ? "item" : "items"}
                           </td>
-                          <td className="px-4 py-4 text-sm font-medium">
-                            {formatMoney(order.total, order.currency)}
+                          <td className="px-4 py-4">
+                            <div className="text-sm font-medium">
+                              {formatMoney(order.total, order.currency)}
+                            </div>
+                            {(Number(order.discount_amount) > 0 ||
+                              Boolean(order.discount_code) ||
+                              Boolean(order.referral_code)) && (
+                              <div className="mt-0.5 text-xs text-emerald-600">
+                                {Number(order.discount_amount) > 0
+                                  ? `-${formatMoney(order.discount_amount, order.currency)}`
+                                  : "Promo"}
+                                {order.discount_code || order.referral_code
+                                  ? ` · ${order.discount_code || order.referral_code}`
+                                  : ""}
+                                {order.discount_type === "referral" || order.referral_code
+                                  ? " (Referral)"
+                                  : " (Coupon)"}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-4 text-sm text-gray-600">
                             <span className="block">{formatOrderDate(order.created_at)}</span>
@@ -393,6 +414,21 @@ export default function StorefrontOrders() {
                           {order.customer_name || "Guest"}
                         </p>
                       </div>
+                      {(Number(order.discount_amount) > 0 ||
+                        Boolean(order.discount_code) ||
+                        Boolean(order.referral_code)) && (
+                        <div className="mt-1 text-xs text-emerald-600">
+                          {Number(order.discount_amount) > 0
+                            ? `-${formatMoney(order.discount_amount, order.currency)}`
+                            : "Promo"}
+                          {order.discount_code || order.referral_code
+                            ? ` · ${order.discount_code || order.referral_code}`
+                            : ""}
+                          {order.discount_type === "referral" || order.referral_code
+                            ? " (Referral)"
+                            : " (Coupon)"}
+                        </div>
+                      )}
                       <div className="mt-2 flex items-center justify-between text-sm">
                         <span className="text-gray-500">
                           {order.items.length} {order.items.length === 1 ? "item" : "items"} ·{" "}
