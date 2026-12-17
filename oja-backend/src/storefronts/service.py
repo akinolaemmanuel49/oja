@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.exceptions import AppError
 from src.core.responses import PaginatedResponse
 from src.storefronts.schemas import StorefrontCreate, StorefrontOut, StorefrontUpdate
-from src.subscriptions.service import enforce_tenant_quota
+from src.subscriptions.service import enforce_tenant_feature, enforce_tenant_quota
 
 INSERT_STOREFRONT_QUERY = text("""
     INSERT INTO storefronts (
@@ -123,6 +123,13 @@ async def create_storefront_service(
     """
 
     await enforce_tenant_quota(db, tenant_id, "storefronts")
+    if data.domain and data.domain.strip():
+        await enforce_tenant_feature(db, tenant_id, "custom_domains")
+    if any(
+        val and val.strip()
+        for val in (data.meta_title, data.meta_description, data.og_image, data.favicon)
+    ):
+        await enforce_tenant_feature(db, tenant_id, "custom_seo")
 
     try:
         result = await db.execute(
@@ -308,12 +315,25 @@ async def update_storefront_service(
             params["slug"] = data.slug
 
         if data.domain is not None:
+            if data.domain.strip():
+                await enforce_tenant_feature(db, tenant_id, "custom_domains")
             updates.append("domain = :domain")
             params["domain"] = data.domain
 
         if data.status is not None:
             updates.append("status = :status")
             params["status"] = data.status
+
+        if any(
+            val is not None and val.strip()
+            for val in (
+                data.meta_title,
+                data.meta_description,
+                data.og_image,
+                data.favicon,
+            )
+        ):
+            await enforce_tenant_feature(db, tenant_id, "custom_seo")
 
         if data.meta_title is not None:
             updates.append("meta_title = :meta_title")
@@ -352,6 +372,8 @@ async def update_storefront_service(
         elif "storefronts_tenant_id_name_key" in str(e):
             raise ValueError("Storefront name already taken")
         raise ValueError("Database constraint violation") from e
+    except AppError:
+        raise
     except ValueError:
         raise
     except Exception as e:
@@ -400,6 +422,13 @@ async def save_design_config_service(
     Raises:
         ValueError: If storefront not found
     """
+    pages = design_config.get("pages", []) if isinstance(design_config, dict) else []
+    custom_page_count = sum(
+        1 for p in pages if isinstance(p, dict) and p.get("kind") == "custom"
+    )
+    if custom_page_count > 1:
+        await enforce_tenant_feature(db, tenant_id, "custom_pages")
+
     result = await db.execute(
         SAVE_DESIGN_CONFIG_QUERY,
         {

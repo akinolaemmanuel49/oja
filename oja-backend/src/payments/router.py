@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.dependencies import get_db, require_permission
+from src.subscriptions.dependencies import require_feature
 from src.payments.schemas import (
     BankOut,
     StorefrontPaymentConfigOut,
@@ -52,7 +53,9 @@ async def get_storefront_payments(
 
 
 @payment_router.put(
-    "/{storefront_id}/payments", response_model=StorefrontPaymentConfigOut
+    "/{storefront_id}/payments",
+    response_model=StorefrontPaymentConfigOut,
+    dependencies=[Depends(require_feature("paystack_subaccounts"))],
 )
 async def update_storefront_payments(
     storefront_id: str,

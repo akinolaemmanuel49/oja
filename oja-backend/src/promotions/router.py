@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.dependencies import get_db, require_permission
+from src.subscriptions.dependencies import require_feature
 from src.promotions.schemas import (
     CouponCreate,
     CouponOut,
@@ -31,7 +32,7 @@ def _tenant(current_user: dict) -> str:
     return tenant_id
 
 
-@promotions_router.post("/coupons", response_model=CouponOut)
+@promotions_router.post("/coupons", response_model=CouponOut, dependencies=[Depends(require_feature("promotions_coupons"))])
 async def create_coupon(data: CouponCreate, current_user: dict = Depends(require_permission("promotions:write")), db: AsyncSession = Depends(get_db)):
     try:
         return await create_coupon_service(db, _tenant(current_user), data.model_dump())
@@ -44,7 +45,7 @@ async def list_coupons(storefront_id: Optional[str] = Query(None), current_user:
     return await list_coupons_service(db, _tenant(current_user), storefront_id)
 
 
-@promotions_router.patch("/coupons/{coupon_id}", response_model=CouponOut)
+@promotions_router.patch("/coupons/{coupon_id}", response_model=CouponOut, dependencies=[Depends(require_feature("promotions_coupons"))])
 async def toggle_coupon(coupon_id: str, is_active: bool = Query(True), current_user: dict = Depends(require_permission("promotions:write")), db: AsyncSession = Depends(get_db)):
     result = await toggle_coupon_service(db, _tenant(current_user), coupon_id, is_active)
     if not result:
@@ -52,7 +53,7 @@ async def toggle_coupon(coupon_id: str, is_active: bool = Query(True), current_u
     return result
 
 
-@promotions_router.post("/referrals", response_model=ReferralCodeOut)
+@promotions_router.post("/referrals", response_model=ReferralCodeOut, dependencies=[Depends(require_feature("promotions_referrals"))])
 async def create_referral(data: ReferralCodeCreate, current_user: dict = Depends(require_permission("promotions:write")), db: AsyncSession = Depends(get_db)):
     try:
         return await create_referral_service(db, _tenant(current_user), data.model_dump())
