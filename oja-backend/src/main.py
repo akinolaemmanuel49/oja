@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.analytics.router import analytics_router
 from src.auth.router import auth_router
 from src.carts.router import cart_router
+from src.channels.router import channels_router
 from src.core.config import settings
 from src.core.dependencies import get_db
 from src.core.exceptions import AppError
@@ -34,6 +35,7 @@ from src.storefront_products.router import (
 )
 from src.storefronts.router import storefront_public_router, storefront_router
 from src.subscriptions.router import subscriptions_router
+from src.support.router import support_router
 from src.users.router import user_router
 
 configure_logging(level=settings.LOG_LEVEL, json_logs=settings.is_production)
@@ -168,8 +170,10 @@ app.include_router(products_router, dependencies=[Depends(get_db)])
 app.include_router(group_router, dependencies=[Depends(get_db)])
 # Analytics routes
 app.include_router(analytics_router, dependencies=[Depends(get_db)])
+app.include_router(channels_router, dependencies=[Depends(get_db)])
 app.include_router(mailing_router, dependencies=[Depends(get_db)])
 app.include_router(promotions_router, dependencies=[Depends(get_db)])
+app.include_router(support_router, dependencies=[Depends(get_db)])
 # Storefront Products routes
 app.include_router(storefront_products_router, dependencies=[Depends(get_db)])
 # Storefront Public routes
