@@ -36,6 +36,10 @@ export type StorefrontOrder = {
   payment_gateway?: string | null;
   payment_domain?: "test" | "live" | null;
   note?: string | null;
+  discount_amount: number;
+  discount_code?: string | null;
+  discount_type?: string | null;
+  referral_code?: string | null;
   storefront_id: string;
   storefront_name?: string | null;
   storefront_slug?: string | null;

@@ -159,7 +159,7 @@ LIST_TENANT_ORDERS_QUERY = text("""
     SELECT o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
            o.currency, o.created_at, o.updated_at, o.customer_email,
            o.customer_name, o.payment_reference, o.payment_gateway, o.note,
-           o.discount_amount, o.discount_code, o.discount_type,
+           o.discount_amount, o.discount_code, o.discount_type, o.referral_code,
            o.payment_domain, o.storefront_id, sf.name AS storefront_name,
            sf.slug AS storefront_slug,
            COALESCE((
