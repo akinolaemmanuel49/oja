@@ -23,8 +23,27 @@ export interface ChannelConfig {
   contact_url: string;
   is_enabled: boolean;
   show_on_storefront: boolean;
+  has_api_credentials?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface EmailTemplate {
+  id: string;
+  storefront_id?: string | null;
+  name: string;
+  header_json: Record<string, unknown>;
+  footer_json: Record<string, unknown>;
+  theme_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DispatchResultEntry {
+  status: string;
+  via?: string;
+  recipients?: number;
+  error?: string;
 }
 
 export interface ChannelCampaign {
@@ -33,6 +52,11 @@ export interface ChannelCampaign {
   title: string;
   subject?: string | null;
   body: string;
+  html_body?: string | null;
+  design_json?: Record<string, unknown> | null;
+  channel_payloads?: Record<string, unknown> | null;
+  recipient_emails?: string[] | null;
+  dispatch_results?: Record<string, DispatchResultEntry> | null;
   category: CampaignCategory | string;
   channels: ChannelType[];
   cta_label?: string | null;
@@ -62,6 +86,7 @@ export async function upsertChannelConfig(payload: {
   handle_or_url: string;
   is_enabled: boolean;
   show_on_storefront: boolean;
+  credentials_json?: Record<string, string>;
 }): Promise<ChannelConfig> {
   const { data } = await apiClient.put<ChannelConfig>("/channels/configs", payload);
   return data;
@@ -81,6 +106,10 @@ export async function createCampaign(payload: {
   title: string;
   subject?: string;
   body: string;
+  html_body?: string;
+  design_json?: Record<string, unknown>;
+  channel_payloads?: Record<string, unknown>;
+  recipient_emails?: string[];
   category: CampaignCategory;
   channels: ChannelType[];
   cta_label?: string;
@@ -98,6 +127,32 @@ export async function dispatchCampaign(
 ): Promise<ChannelCampaign> {
   const { data } = await apiClient.post<ChannelCampaign>(
     `/channels/campaigns/${campaignId}/dispatch`,
+  );
+  return data;
+}
+
+export async function fetchEmailTemplate(
+  storefrontId?: string,
+): Promise<EmailTemplate | null> {
+  const { data } = await apiClient.get<EmailTemplate | null>(
+    "/channels/email-template",
+    {
+      params: storefrontId ? { storefront_id: storefrontId } : undefined,
+    },
+  );
+  return data;
+}
+
+export async function upsertEmailTemplate(payload: {
+  storefront_id?: string | null;
+  name?: string;
+  header_json: Record<string, unknown>;
+  footer_json: Record<string, unknown>;
+  theme_json: Record<string, unknown>;
+}): Promise<EmailTemplate> {
+  const { data } = await apiClient.put<EmailTemplate>(
+    "/channels/email-template",
+    payload,
   );
   return data;
 }

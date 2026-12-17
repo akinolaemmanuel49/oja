@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Button,Card,CardContent,CardHeader,CardTitle } from "@oja/ui";
-import { Plus, Edit, Trash2, Globe, Lock, Package, Paintbrush, ReceiptText, Contact } from "lucide-react";
+import { Plus, Edit, Trash2, Globe, Lock, Package, Paintbrush, ReceiptText, Contact, ExternalLink } from "lucide-react";
 import { PermissionGuard } from "@/components/guards/PermissionGuard";
 import { usePermissions } from "@/hooks/usePermissions";
 import { fetchStorefronts } from "@/api/storefronts/fetchStorefronts";
+import { getStorefrontPublicUrl } from "@/lib/storefrontUrl";
 import type { Storefront } from "@/types/storefront";
 import { useMemo } from "react";
 import { AppLoader } from "@/components/loaders/AppLoader";
@@ -103,7 +104,9 @@ export default function StorefrontList() {
                     </tr>
                   </thead>
                   <tbody>
-                    {storefronts.map((store, i) => (
+                    {storefronts.map((store, i) => {
+                      const publicUrl = getStorefrontPublicUrl(store);
+                      return (
                       <motion.tr
                         key={store.id}
                         className="border-b hover:bg-gray-50/80"
@@ -117,7 +120,18 @@ export default function StorefrontList() {
                             {store.status === "inactive" && <Lock className="h-4 w-4 text-amber-500" />}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-gray-600">{store.slug}</td>
+                        <td className="py-3 px-4">
+                          <a
+                            href={publicUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={publicUrl}
+                            className="inline-flex items-center gap-1.5 text-blue-600 hover:underline font-medium"
+                          >
+                            <span>{store.slug}</span>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          </a>
+                        </td>
                         <td className="py-3 px-4 text-gray-600">
                           {store.domain ? (
                             <a href={`https://${store.domain}`} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline flex items-center gap-1">
@@ -134,6 +148,15 @@ export default function StorefrontList() {
                         {(canUpdate || canDelete || canReadOrders || canReadCustomers) && (
                           <td className="py-3 px-4">
                             <div className="flex items-center justify-end gap-2">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => window.open(publicUrl, "_blank", "noopener,noreferrer")}
+                                title="Visit storefront"
+                                className="hover:cursor-pointer"
+                              >
+                                <ExternalLink className="h-4 w-4" />
+                              </Button>
                               <PermissionGuard permission="orders:read">
                                 <Button variant="ghost" size="sm" onClick={() => handleOrdersClick(store)} title="Manage orders" className="hover:cursor-pointer"><ReceiptText className="h-4 w-4" /></Button>
                               </PermissionGuard>
@@ -158,7 +181,8 @@ export default function StorefrontList() {
                           </td>
                         )}
                       </motion.tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

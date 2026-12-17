@@ -6,6 +6,16 @@ from pydantic import Field, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
+DEFAULT_ALLOWED_ORIGINS: List[str] = [
+    "http://localhost:5173",
+    "http://*.localhost:5173",
+    "http://localhost:5174",
+    "http://*.localhost:5174",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:5174",
+]
+
+
 class Settings(BaseSettings):
     """
     Application settings following Twelve-Factor App principles.
@@ -73,31 +83,20 @@ class Settings(BaseSettings):
     API_V1_STR: str = "api/v1"
     ALLOWED_ORIGINS: Annotated[List[str], NoDecode] = Field(
         description="Allowed origins for CORS",
-        default=[
-            "http://localhost:5173",
-            "http://localhost:5174",
-            "http://127.0.0.1:5173",
-            "http://127.0.0.1:5174",
-        ],
+        default_factory=lambda: list(DEFAULT_ALLOWED_ORIGINS),
     )
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
     def _parse_allowed_origins(cls, v: object) -> object:
-        default_origins = [
-            "http://localhost:5173",
-            "http://localhost:5174",
-            "http://127.0.0.1:5173",
-            "http://127.0.0.1:5174",
-        ]
         if v is None:
-            return default_origins
+            return list(DEFAULT_ALLOWED_ORIGINS)
         if isinstance(v, list):
             return v
         if isinstance(v, str):
             raw = v.strip()
             if not raw:
-                return default_origins
+                return list(DEFAULT_ALLOWED_ORIGINS)
             if raw.startswith("["):
                 parsed = json.loads(raw)
                 if isinstance(parsed, list):

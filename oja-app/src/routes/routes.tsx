@@ -11,15 +11,32 @@ import { lazy } from "react";
 const StorefrontPreviewPage = lazy(
   () => import("@/pages/dashboard/storefronts/StorefrontPreviewPage"),
 );
+const LandingPage = lazy(() => import("@/pages/LandingPage"));
+const DashboardHome = lazy(() => import("@/pages/dashboard/Home"));
 import { PermissionRoute } from "@/components/guards/PermissionRoute";
 import { ProtectedRoute } from "@/components/guards/ProtectedRoute";
 import { DashboardLayout } from "@/layouts/DashboardLayout";
 import { PublicRoute } from "@/components/guards/PublicRoute";
+import { useAuth } from "@/hooks/useAuth";
 import { getRouteLabel } from "@/lib/getRouteLabel";
 import { Suspense } from "react";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import { AppMeta } from "@/components/meta/AppMeta";
 import { usePageMeta } from "@/hooks/usePageMeta";
+
+function RootGate() {
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <AppLoader text="Authenticating..." />
+      </div>
+    );
+  }
+
+  return isAuthenticated ? <DashboardLayout /> : <LandingPage />;
+}
 
 export default function AppRoutes() {
   const meta = usePageMeta();
@@ -33,6 +50,11 @@ export default function AppRoutes() {
 
       <Suspense fallback={<AppLoader path={label} />}>
         <Routes>
+          {/* Root route: public landing page when signed out, dashboard home when signed in */}
+          <Route path={AppHref.dashboardHomeRoute} element={<RootGate />}>
+            <Route index element={<DashboardHome />} />
+          </Route>
+
           {/* Public routes */}
           <Route element={<PublicRoute />}>
             {publicRoutes.map((route) => (
@@ -47,7 +69,9 @@ export default function AppRoutes() {
           {/* Protected routes */}
           <Route element={<ProtectedRoute />}>
             <Route element={<DashboardLayout />}>
-              {protectedRoutes.map((route) => (
+              {protectedRoutes
+                .filter((route) => route.path !== AppHref.dashboardHomeRoute)
+                .map((route) => (
                 <Route
                   key={route.path}
                   path={route.path}

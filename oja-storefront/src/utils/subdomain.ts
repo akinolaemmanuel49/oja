@@ -75,16 +75,32 @@ export function resolveStorefrontSlug(
   }
 
   if (getStorefrontRoutingMode() === "path") {
-    const slug = extractSlugFromPath(loc.pathname);
+    const pathSlug = extractSlugFromPath(loc.pathname);
+    if (pathSlug) {
+      return {
+        slug: pathSlug,
+        routerBasename: `/${pathSlug}`,
+      };
+    }
+    const subSlug = extractSubdomain(loc.hostname);
     return {
-      slug,
-      routerBasename: slug ? `/${slug}` : undefined,
+      slug: subSlug,
+      routerBasename: undefined,
     };
   }
 
+  const subSlug = extractSubdomain(loc.hostname);
+  if (subSlug) {
+    return {
+      slug: subSlug,
+      routerBasename: undefined,
+    };
+  }
+
+  const pathSlug = extractSlugFromPath(loc.pathname);
   return {
-    slug: extractSubdomain(loc.hostname),
-    routerBasename: undefined,
+    slug: pathSlug,
+    routerBasename: pathSlug ? `/${pathSlug}` : undefined,
   };
 }
 
