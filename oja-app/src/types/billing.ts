@@ -1,5 +1,25 @@
 export type BillingInterval = "monthly" | "yearly";
 
+export type QuotaResource = "storefronts" | "products" | "team_members";
+
+export type FeatureCode =
+  | "custom_seo"
+  | "promotions_coupons"
+  | "promotions_referrals"
+  | "commerce_analytics"
+  | "mailing_list"
+  | "custom_pages"
+  | "paystack_subaccounts"
+  | "custom_domains";
+
+export type FeatureMeta = {
+  code: FeatureCode | string;
+  label: string;
+  description: string;
+  min_plan: "free" | "growth" | "enterprise" | string;
+  category: string;
+};
+
 export type PlanTier = {
   code: "free" | "growth" | "enterprise" | string;
   name: string;
@@ -12,6 +32,7 @@ export type PlanTier = {
   max_team_members: number;
   platform_fee_bps: number;
   features: string[];
+  entitlements?: Record<string, boolean>;
   is_active: boolean;
 };
 
@@ -32,6 +53,8 @@ export type TenantSubscription = {
   current_period_end?: string | null;
   cancel_at_period_end: boolean;
   platform_fee_bps: number;
+  entitlements?: Record<string, boolean>;
+  feature_catalog?: FeatureMeta[];
   plan: PlanTier;
   usage: {
     storefronts: UsageMetric;

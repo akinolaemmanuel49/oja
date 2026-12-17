@@ -11,6 +11,7 @@ from src.analytics.service import (
     record_event_service,
 )
 from src.core.dependencies import get_current_user, get_db, require_permission
+from src.subscriptions.dependencies import require_feature
 
 analytics_router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
@@ -35,7 +36,7 @@ async def track_event(data: AnalyticsEventIn, db: AsyncSession = Depends(get_db)
     return AnalyticsEventOut(ok=ok)
 
 
-@analytics_router.get("/commerce")
+@analytics_router.get("/commerce", dependencies=[Depends(require_feature("commerce_analytics"))])
 async def get_commerce_analytics(
     storefront_id: Optional[str] = Query(None),
     days: int = Query(30, ge=1, le=365),
@@ -68,7 +69,7 @@ async def get_public_recommendations(
     return await get_recommendations_service(db, str(sf["tenant_id"]), product_id, storefront_id, limit)
 
 
-@analytics_router.get("/recommendations/{product_id}")
+@analytics_router.get("/recommendations/{product_id}", dependencies=[Depends(require_feature("commerce_analytics"))])
 async def get_recommendations(
     product_id: str,
     storefront_id: Optional[str] = Query(None),
