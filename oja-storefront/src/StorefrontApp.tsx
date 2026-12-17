@@ -24,6 +24,7 @@ import { FloatingCartBar } from "./shop/FloatingCartBar";
 import { OrdersDialog } from "./shop/OrdersDialog";
 import { ShopProvider } from "./shop/shopContext";
 import { SignInDialog } from "./shop/SignInDialog";
+import { SupportWidget } from "./shop/SupportWidget";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -114,6 +115,7 @@ export default function StorefrontApp({
           </Routes>
 
           <FloatingCartBar />
+          <SupportWidget />
           <CartDrawer />
           <SignInDialog />
           <OrdersDialog />
