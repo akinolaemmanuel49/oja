@@ -136,8 +136,9 @@ function SeoImageField({
     Boolean(import.meta.env.VITE_GOOGLE_API_KEY);
 
   const pickFromGoogleDrive = async () => {
-    const clientId = import.meta.env.VITE_GOOGLE_DRIVE_CLIENT_ID;
-    const apiKey = import.meta.env.VITE_GOOGLE_API_KEY;
+    const clientId = (import.meta.env.VITE_GOOGLE_DRIVE_CLIENT_ID ?? "").trim();
+    const apiKey = (import.meta.env.VITE_GOOGLE_API_KEY ?? "").trim();
+    const appId = clientId.split("-")[0]?.trim();
     if (!clientId || !apiKey) {
       toast.error("Google Drive is not configured", {
         description:
@@ -174,6 +175,8 @@ function SeoImageField({
       addView: (view: GooglePickerDocsView) => GooglePickerBuilder;
       setOAuthToken: (token: string) => GooglePickerBuilder;
       setDeveloperKey: (key: string) => GooglePickerBuilder;
+      setAppId: (appId: string) => GooglePickerBuilder;
+      setOrigin: (origin: string) => GooglePickerBuilder;
       setCallback: (cb: (data: GooglePickerCallbackData) => void) => GooglePickerBuilder;
       build: () => { setVisible: (visible: boolean) => void };
     }
@@ -243,10 +246,15 @@ function SeoImageField({
           const view = new gWin.google.picker.DocsView()
             .setIncludeFolders(false)
             .setMimeTypes("image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml");
-          const picker = new gWin.google.picker.PickerBuilder()
+          const pickerBuilder = new gWin.google.picker.PickerBuilder()
             .addView(view)
             .setOAuthToken(accessToken)
             .setDeveloperKey(apiKey)
+            .setOrigin(window.location.origin);
+          if (appId && /^\d+$/.test(appId)) {
+            pickerBuilder.setAppId(appId);
+          }
+          const picker = pickerBuilder
             .setCallback((data: GooglePickerCallbackData) => {
               if (data.action === gWin.google.picker.Action.PICKED) {
                 const doc = data.docs?.[0];
