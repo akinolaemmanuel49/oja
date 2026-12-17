@@ -9,7 +9,6 @@ import {
   CardHeader,
   CardTitle,
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -20,13 +19,14 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  Textarea,
   toast,
 } from "@oja/ui";
 import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  LayoutTemplate,
   Mail,
   Megaphone,
   MessageCircle,
@@ -35,16 +35,19 @@ import {
   Send,
   Share2,
   Users,
+  X,
 } from "lucide-react";
 import {
-  createCampaign,
   dispatchCampaign,
   fetchCampaigns,
   fetchChannelConfigs,
+  fetchEmailTemplate,
   upsertChannelConfig,
-  type CampaignCategory,
+  type ChannelCampaign,
   type ChannelType,
 } from "@/api/channels/channels";
+import { EmailCampaignStudio } from "./email-studio/EmailCampaignStudio";
+import { hydrateTemplateConfig } from "./email-studio/types";
 import { fetchMailingSubscribers } from "@/api/marketing/fetchMailingSubscribers";
 import { fetchStorefronts } from "@/api/storefronts/fetchStorefronts";
 import { FeatureGate } from "@/components/billing/FeatureGate";
@@ -111,23 +114,21 @@ export default function ChannelsPage() {
   const [activeTab, setActiveTab] = useState("campaigns");
   const [storefrontFilter, setStorefrontFilter] = useState("all");
 
-  // Campaign composer state
-  const [showComposer, setShowComposer] = useState(false);
-  const [campaignStoreId, setCampaignStoreId] = useState("all");
-  const [title, setTitle] = useState("");
-  const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
-  const [category, setCategory] = useState<CampaignCategory>("promotion");
-  const [selectedChannels, setSelectedChannels] = useState<ChannelType[]>([
-    "email",
-    "whatsapp",
-  ]);
-  const [ctaLabel, setCtaLabel] = useState("Shop Now");
-  const [ctaUrl, setCtaUrl] = useState("");
+  // Studio & preview state
+  const [studioMode, setStudioMode] = useState<"campaign" | "template" | null>(
+    null,
+  );
+  const [previewCampaign, setPreviewCampaign] =
+    useState<ChannelCampaign | null>(null);
 
   // Connected channels state
   const [configStoreId, setConfigStoreId] = useState<string>("");
   const [draftHandles, setDraftHandles] = useState<Record<string, string>>({});
+  const [draftCredentials, setDraftCredentials] = useState<
+    Record<string, Record<string, string>>
+  >({});
+  const [expandedApiChannel, setExpandedApiChannel] =
+    useState<ChannelType | null>(null);
   const [savingChannels, setSavingChannels] = useState<Set<ChannelType>>(
     () => new Set(),
   );
@@ -160,6 +161,15 @@ export default function ChannelsPage() {
     enabled: canUseChannels && Boolean(effectiveConfigStoreId),
   });
 
+  const emailTemplateQuery = useQuery({
+    queryKey: ["email-template", storefrontFilter],
+    queryFn: () =>
+      fetchEmailTemplate(
+        storefrontFilter === "all" ? undefined : storefrontFilter,
+      ),
+    enabled: canUseChannels,
+  });
+
   const subscribersQuery = useQuery({
     queryKey: ["mailing-subscribers", storefrontFilter],
     queryFn: () =>
@@ -167,44 +177,6 @@ export default function ChannelsPage() {
         storefrontId: storefrontFilter === "all" ? undefined : storefrontFilter,
       }),
     enabled: canUseChannels,
-  });
-
-  const createMutation = useMutation({
-    mutationFn: async (sendImmediately: boolean) => {
-      const created = await createCampaign({
-        storefront_id: campaignStoreId === "all" ? undefined : campaignStoreId,
-        title,
-        subject: subject || undefined,
-        body,
-        category,
-        channels: selectedChannels.length ? selectedChannels : ["email"],
-        cta_label: ctaLabel || undefined,
-        cta_url: ctaUrl || undefined,
-      });
-      if (sendImmediately) {
-        return dispatchCampaign(created.id);
-      }
-      return created;
-    },
-    onSuccess: (campaign, sendImmediately) => {
-      queryClient.invalidateQueries({ queryKey: ["channel-campaigns"] });
-      toast.success(
-        sendImmediately
-          ? campaign.email_recipients_count > 0
-            ? `Sent to ${campaign.email_recipients_count} email subscribers`
-            : "Campaign ready to share across channels"
-          : "Campaign saved as draft",
-      );
-      setShowComposer(false);
-      setTitle("");
-      setSubject("");
-      setBody("");
-      setCtaUrl("");
-    },
-    onError: (err) =>
-      toast.error("Could not create campaign", {
-        description: err instanceof Error ? err.message : "Please try again.",
-      }),
   });
 
   const dispatchMutation = useMutation({
@@ -230,6 +202,7 @@ export default function ChannelsPage() {
     handle_or_url: string;
     is_enabled: boolean;
     show_on_storefront: boolean;
+    credentials_json?: Record<string, string>;
   }) => {
     const channelType = payload.channel_type;
     setSavingChannels((prev) => {
@@ -241,6 +214,11 @@ export default function ChannelsPage() {
       await upsertChannelConfig(payload);
       await queryClient.invalidateQueries({
         queryKey: ["channel-configs", payload.storefront_id],
+      });
+      setDraftCredentials((prev) => {
+        const copy = { ...prev };
+        delete copy[channelType];
+        return copy;
       });
       toast.success(`${payload.label ?? "Channel"} saved`);
     } catch (err) {
@@ -254,12 +232,6 @@ export default function ChannelsPage() {
         return next;
       });
     }
-  };
-
-  const toggleChannel = (ctype: ChannelType) => {
-    setSelectedChannels((prev) =>
-      prev.includes(ctype) ? prev.filter((c) => c !== ctype) : [...prev, ctype],
-    );
   };
 
   const subscribers = useMemo(() => {
@@ -303,16 +275,28 @@ export default function ChannelsPage() {
           </p>
         </div>
         {canUseChannels && (
-          <Button
-            variant={showComposer ? "outline" : "primary"}
-            onClick={() => {
-              setActiveTab("campaigns");
-              setShowComposer((v) => !v);
-            }}
-          >
-            <Megaphone className="mr-2 h-4 w-4" />
-            {showComposer ? "Close composer" : "New campaign"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setActiveTab("campaigns");
+                setStudioMode("template");
+              }}
+            >
+              <LayoutTemplate className="mr-2 h-4 w-4" />
+              Design Header &amp; Footer
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setActiveTab("campaigns");
+                setStudioMode("campaign");
+              }}
+            >
+              <Megaphone className="mr-2 h-4 w-4" />
+              New campaign
+            </Button>
+          </div>
         )}
       </div>
 
@@ -347,145 +331,6 @@ export default function ChannelsPage() {
           </div>
 
           <TabsContent value="campaigns" className="space-y-4">
-            {showComposer && (
-              <Card className="border-blue-200 bg-blue-50/30">
-                <CardHeader>
-                  <CardTitle className="text-base">Broadcast &amp; Share Kit</CardTitle>
-                  <CardDescription>
-                    Email broadcasts send directly to subscribed shoppers. Social &amp; messaging channels generate instant share links and copy-ready posts.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    <div className="space-y-1.5">
-                      <Label>Title</Label>
-                      <Input
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        placeholder="Weekend Flash Sale"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label>Category</Label>
-                      <Select
-                        value={category}
-                        onValueChange={(v) => setCategory(v as CampaignCategory)}
-                      >
-                        <SelectTrigger className="bg-white">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent className="bg-white">
-                          <SelectItem value="promotion">Promotion</SelectItem>
-                          <SelectItem value="announcement">Announcement</SelectItem>
-                          <SelectItem value="product_launch">Product launch</SelectItem>
-                          <SelectItem value="newsletter">Newsletter</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label>Storefront</Label>
-                      <Select value={campaignStoreId} onValueChange={setCampaignStoreId}>
-                        <SelectTrigger className="bg-white">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent className="bg-white">
-                          <SelectItem value="all">All storefronts</SelectItem>
-                          {storefronts.map((sf) => (
-                            <SelectItem key={sf.id} value={sf.id}>
-                              {sf.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-
-                  {selectedChannels.includes("email") && (
-                    <div className="space-y-1.5">
-                      <Label>Email Subject (optional)</Label>
-                      <Input
-                        value={subject}
-                        onChange={(e) => setSubject(e.target.value)}
-                        placeholder="Defaults to campaign title"
-                      />
-                    </div>
-                  )}
-
-                  <div className="space-y-1.5">
-                    <Label>Message</Label>
-                    <Textarea
-                      rows={4}
-                      value={body}
-                      onChange={(e) => setBody(e.target.value)}
-                      placeholder="Write your promotion, announcement, or launch update..."
-                      className="bg-white"
-                    />
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <Label>CTA Label (optional)</Label>
-                      <Input
-                        value={ctaLabel}
-                        onChange={(e) => setCtaLabel(e.target.value)}
-                        placeholder="Shop Now"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label>CTA Link URL (optional)</Label>
-                      <Input
-                        value={ctaUrl}
-                        onChange={(e) => setCtaUrl(e.target.value)}
-                        placeholder="https://..."
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label>Target Channels</Label>
-                    <div className="flex flex-wrap gap-2">
-                      {CHANNEL_META.map((ch) => {
-                        const active = selectedChannels.includes(ch.type);
-                        return (
-                          <button
-                            key={ch.type}
-                            type="button"
-                            onClick={() => toggleChannel(ch.type)}
-                            className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                              active
-                                ? "border-zinc-900 bg-zinc-900 text-white"
-                                : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400"
-                            }`}
-                          >
-                            {ch.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    <Button
-                      disabled={!title.trim() || !body.trim() || createMutation.isPending}
-                      onClick={() => createMutation.mutate(true)}
-                    >
-                      <Send className="mr-1.5 h-4 w-4" />
-                      {selectedChannels.includes("email")
-                        ? "Send & Generate Share Kit"
-                        : "Save & Generate Share Kit"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      disabled={!title.trim() || !body.trim() || createMutation.isPending}
-                      onClick={() => createMutation.mutate(false)}
-                    >
-                      Save as draft
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
             {campaignsQuery.isLoading ? (
               <div className="flex h-48 items-center justify-center">
                 <AppLoader />
@@ -521,6 +366,15 @@ export default function ChannelsPage() {
                         </div>
 
                         <div className="flex flex-wrap gap-1.5">
+                          {c.html_body && (
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              onClick={() => setPreviewCampaign(c)}
+                            >
+                              <Eye className="mr-1 h-3 w-3" /> Preview email
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             size="xs"
@@ -544,6 +398,33 @@ export default function ChannelsPage() {
                       </div>
 
                       <p className="whitespace-pre-wrap text-sm text-zinc-700">{c.body}</p>
+
+                      {c.dispatch_results &&
+                        Object.keys(c.dispatch_results).length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {Object.entries(c.dispatch_results).map(
+                              ([ch, info]) => (
+                                <Badge
+                                  key={ch}
+                                  variant="outline"
+                                  className={`text-[11px] capitalize ${
+                                    info.status === "sent"
+                                      ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                                      : info.status === "failed"
+                                        ? "border-red-300 bg-red-50 text-red-700"
+                                        : "text-muted-foreground"
+                                  }`}
+                                >
+                                  {ch}:{" "}
+                                  {info.status === "sent" &&
+                                  typeof info.recipients === "number"
+                                    ? `${info.recipients} sent`
+                                    : info.status.replace(/_/g, " ")}
+                                </Badge>
+                              ),
+                            )}
+                          </div>
+                        )}
 
                       {Object.keys(c.share_links).length > 0 && (
                         <div className="flex flex-wrap items-center gap-2 border-t pt-3">
@@ -621,72 +502,227 @@ export default function ChannelsPage() {
                       draftShowOnStorefront[meta.type] ??
                       existing?.show_on_storefront ??
                       true;
+                    const supportsApi =
+                      meta.type === "telegram" ||
+                      meta.type === "whatsapp" ||
+                      meta.type === "facebook";
+                    const credsDraft = draftCredentials[meta.type] ?? {};
+                    const isApiExpanded = expandedApiChannel === meta.type;
+                    const hasDraftCreds = Object.values(credsDraft).some((v) =>
+                      v.trim(),
+                    );
                     return (
                       <div
                         key={meta.type}
-                        className="flex flex-col gap-3 rounded-lg border p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                        className="rounded-lg border p-3.5 space-y-3"
                       >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold">{meta.label}</span>
-                            {existing?.contact_url && (
-                              <a
-                                href={existing.contact_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1"
-                              >
-                                Test link <ExternalLink className="h-3 w-3" />
-                              </a>
-                            )}
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold">{meta.label}</span>
+                              {existing?.has_api_credentials && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-emerald-300 bg-emerald-50 text-emerald-700 text-[10px]"
+                                >
+                                  API Connected
+                                </Badge>
+                              )}
+                              {existing?.contact_url && (
+                                <a
+                                  href={existing.contact_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1"
+                                >
+                                  Test link <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
+                              {supportsApi && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedApiChannel((prev) =>
+                                      prev === meta.type ? null : meta.type,
+                                    )
+                                  }
+                                  className="text-xs text-muted-foreground hover:text-foreground underline"
+                                >
+                                  {isApiExpanded
+                                    ? "Hide API config"
+                                    : "API Auto-Publish (Optional)"}
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground">{meta.hint}</p>
                           </div>
-                          <p className="text-xs text-muted-foreground">{meta.hint}</p>
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-3">
-                          <Input
-                            value={handleValue}
-                            onChange={(e) =>
-                              setDraftHandles((prev) => ({
-                                ...prev,
-                                [meta.type]: e.target.value,
-                              }))
-                            }
-                            placeholder={meta.placeholder}
-                            className="h-9 w-52 bg-white text-xs"
-                          />
-                          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <Switch
-                              checked={showWidget}
-                              onCheckedChange={(v) =>
-                                setDraftShowOnStorefront((prev) => ({
+                          <div className="flex flex-wrap items-center gap-3">
+                            <Input
+                              value={handleValue}
+                              onChange={(e) =>
+                                setDraftHandles((prev) => ({
                                   ...prev,
-                                  [meta.type]: v,
+                                  [meta.type]: e.target.value,
                                 }))
                               }
+                              placeholder={meta.placeholder}
+                              className="h-9 w-52 bg-white text-xs"
                             />
-                            <span>Show</span>
+                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Switch
+                                checked={showWidget}
+                                onCheckedChange={(v) =>
+                                  setDraftShowOnStorefront((prev) => ({
+                                    ...prev,
+                                    [meta.type]: v,
+                                  }))
+                                }
+                              />
+                              <span>Show</span>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={
+                                !handleValue.trim() || savingChannels.has(meta.type)
+                              }
+                              onClick={() =>
+                                void handleSaveChannel({
+                                  storefront_id: effectiveConfigStoreId,
+                                  channel_type: meta.type,
+                                  label: meta.label,
+                                  handle_or_url: handleValue,
+                                  is_enabled: true,
+                                  show_on_storefront: showWidget,
+                                  credentials_json: hasDraftCreds
+                                    ? credsDraft
+                                    : undefined,
+                                })
+                              }
+                            >
+                              {savingChannels.has(meta.type) ? "Saving..." : "Save"}
+                            </Button>
                           </div>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={
-                              !handleValue.trim() || savingChannels.has(meta.type)
-                            }
-                            onClick={() =>
-                              void handleSaveChannel({
-                                storefront_id: effectiveConfigStoreId,
-                                channel_type: meta.type,
-                                label: meta.label,
-                                handle_or_url: handleValue,
-                                is_enabled: true,
-                                show_on_storefront: showWidget,
-                              })
-                            }
-                          >
-                            {savingChannels.has(meta.type) ? "Saving..." : "Save"}
-                          </Button>
                         </div>
+
+                        {supportsApi && isApiExpanded && (
+                          <div className="grid gap-2.5 rounded-md bg-muted/40 p-3 sm:grid-cols-3">
+                            {meta.type === "telegram" && (
+                              <>
+                                <Input
+                                  type="password"
+                                  value={credsDraft.bot_token ?? ""}
+                                  onChange={(e) =>
+                                    setDraftCredentials((prev) => ({
+                                      ...prev,
+                                      telegram: {
+                                        ...(prev.telegram ?? {}),
+                                        bot_token: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Bot Token (from @BotFather)"
+                                  className="h-8 bg-white text-xs"
+                                />
+                                <Input
+                                  value={credsDraft.chat_id ?? ""}
+                                  onChange={(e) =>
+                                    setDraftCredentials((prev) => ({
+                                      ...prev,
+                                      telegram: {
+                                        ...(prev.telegram ?? {}),
+                                        chat_id: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Channel @username or Chat ID"
+                                  className="h-8 bg-white text-xs"
+                                />
+                              </>
+                            )}
+                            {meta.type === "whatsapp" && (
+                              <>
+                                <Input
+                                  value={credsDraft.phone_number_id ?? ""}
+                                  onChange={(e) =>
+                                    setDraftCredentials((prev) => ({
+                                      ...prev,
+                                      whatsapp: {
+                                        ...(prev.whatsapp ?? {}),
+                                        phone_number_id: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Meta Phone Number ID"
+                                  className="h-8 bg-white text-xs"
+                                />
+                                <Input
+                                  type="password"
+                                  value={credsDraft.access_token ?? ""}
+                                  onChange={(e) =>
+                                    setDraftCredentials((prev) => ({
+                                      ...prev,
+                                      whatsapp: {
+                                        ...(prev.whatsapp ?? {}),
+                                        access_token: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Cloud API Access Token"
+                                  className="h-8 bg-white text-xs"
+                                />
+                                <Input
+                                  value={credsDraft.test_recipient ?? ""}
+                                  onChange={(e) =>
+                                    setDraftCredentials((prev) => ({
+                                      ...prev,
+                                      whatsapp: {
+                                        ...(prev.whatsapp ?? {}),
+                                        test_recipient: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Default recipient (234...)"
+                                  className="h-8 bg-white text-xs"
+                                />
+                              </>
+                            )}
+                            {meta.type === "facebook" && (
+                              <>
+                                <Input
+                                  value={credsDraft.page_id ?? ""}
+                                  onChange={(e) =>
+                                    setDraftCredentials((prev) => ({
+                                      ...prev,
+                                      facebook: {
+                                        ...(prev.facebook ?? {}),
+                                        page_id: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Facebook Page ID"
+                                  className="h-8 bg-white text-xs"
+                                />
+                                <Input
+                                  type="password"
+                                  value={credsDraft.access_token ?? ""}
+                                  onChange={(e) =>
+                                    setDraftCredentials((prev) => ({
+                                      ...prev,
+                                      facebook: {
+                                        ...(prev.facebook ?? {}),
+                                        access_token: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Page Access Token"
+                                  className="h-8 bg-white text-xs"
+                                />
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })
@@ -799,6 +835,72 @@ export default function ChannelsPage() {
           </TabsContent>
         </Tabs>
       </FeatureGate>
+
+      {studioMode && (
+        <EmailCampaignStudio
+          key={`${studioMode}-${storefrontFilter}`}
+          mode={studioMode}
+          storefronts={storefronts.map((sf) => ({ id: sf.id, name: sf.name }))}
+          initialStorefrontId={
+            storefrontFilter === "all" ? "" : storefrontFilter
+          }
+          initialTemplate={hydrateTemplateConfig(
+            emailTemplateQuery.data,
+            storefronts.find((sf) => sf.id === storefrontFilter)?.name ??
+              storefronts[0]?.name,
+          )}
+          subscribers={subscribersQuery.data?.items ?? []}
+          onClose={() => setStudioMode(null)}
+          onTemplateSaved={() => {
+            void queryClient.invalidateQueries({
+              queryKey: ["email-template"],
+            });
+          }}
+          onCampaignCreated={() => {
+            void queryClient.invalidateQueries({
+              queryKey: ["channel-campaigns"],
+            });
+          }}
+        />
+      )}
+
+      {previewCampaign && previewCampaign.html_body && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setPreviewCampaign(null)}
+        >
+          <div
+            className="w-full max-w-3xl rounded-xl border bg-background shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b px-4 py-3">
+              <div>
+                <h3 className="text-sm font-semibold">
+                  {previewCampaign.title}
+                </h3>
+                {previewCampaign.subject && (
+                  <p className="text-xs text-muted-foreground">
+                    Subject: {previewCampaign.subject}
+                  </p>
+                )}
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setPreviewCampaign(null)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <iframe
+              srcDoc={previewCampaign.html_body}
+              sandbox=""
+              title={previewCampaign.title}
+              className="h-[560px] w-full bg-white"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
