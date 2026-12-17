@@ -29,6 +29,8 @@ import {
   type CommerceAnalytics,
 } from "@/api/analytics/fetchCommerceAnalytics";
 import { AppLoader } from "@/components/loaders/AppLoader";
+import { FeatureGate } from "@/components/billing/FeatureGate";
+import { useEntitlements } from "@/hooks/useEntitlements";
 
 const RANGES = [
   { value: "7", label: "Last 7 days" },
@@ -111,12 +113,15 @@ function SalesChart({ series }: { series: CommerceAnalytics["sales_series"] }) {
 }
 
 export default function AnalyticsPage() {
+  const { hasFeature } = useEntitlements();
+  const canViewAnalytics = hasFeature("commerce_analytics");
   const [storefrontId, setStorefrontId] = useState("all");
   const [days, setDays] = useState("30");
 
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
     queryFn: fetchStorefronts,
+    enabled: canViewAnalytics,
   });
 
   const analyticsQuery = useQuery({
@@ -127,6 +132,7 @@ export default function AnalyticsPage() {
         days: Number(days),
         limit: 10,
       }),
+    enabled: canViewAnalytics,
   });
 
   const analytics = analyticsQuery.data;
@@ -163,37 +169,40 @@ export default function AnalyticsPage() {
         title="Analytics"
         description="Sales, product performance, and shopper behavior across your storefronts."
         actions={
-          <div className="flex gap-2">
-            <Select value={storefrontId} onValueChange={setStorefrontId}>
-              <SelectTrigger className="w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-white">
-                <SelectItem value="all">All storefronts</SelectItem>
-                {(storefrontsData?.data ?? []).map((sf) => (
-                  <SelectItem key={sf.id} value={sf.id}>
-                    {sf.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={days} onValueChange={setDays}>
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-white">
-                {RANGES.map((r) => (
-                  <SelectItem key={r.value} value={r.value}>
-                    {r.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          canViewAnalytics ? (
+            <div className="flex gap-2">
+              <Select value={storefrontId} onValueChange={setStorefrontId}>
+                <SelectTrigger className="w-48">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-white">
+                  <SelectItem value="all">All storefronts</SelectItem>
+                  {(storefrontsData?.data ?? []).map((sf) => (
+                    <SelectItem key={sf.id} value={sf.id}>
+                      {sf.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={days} onValueChange={setDays}>
+                <SelectTrigger className="w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-white">
+                  {RANGES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : undefined
         }
       />
 
-      {analyticsQuery.isLoading ? (
+      <FeatureGate feature="commerce_analytics">
+        {analyticsQuery.isLoading ? (
         <div className="flex h-64 items-center justify-center">
           <AppLoader />
         </div>
@@ -288,7 +297,8 @@ export default function AnalyticsPage() {
             </CardContent>
           </Card>
         </>
-      )}
+        )}
+      </FeatureGate>
     </div>
   );
 }

@@ -47,6 +47,8 @@ import type { Storefront, StorefrontStatus } from "@/types/storefront";
 import { AppHref } from "@/routes/constants";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import { StorefrontPaymentsForm } from "@/components/storefronts/StorefrontPaymentsForm";
+import { FeatureGate } from "@/components/billing/FeatureGate";
+import { useEntitlements } from "@/hooks/useEntitlements";
 
 const SEO_MAX_TITLE = 60;
 const SEO_MAX_DESCRIPTION = 160;
@@ -369,6 +371,8 @@ function SeoImageField({
 function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { hasFeature } = useEntitlements();
+  const canCustomDomain = hasFeature("custom_domains");
 
   const [formData, setFormData] = useState<UpdateStorefrontRequest>({
     name: storefront.name,
@@ -488,7 +492,9 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
         </CardHeader>
         <CardContent>
           {tab === "payments" ? (
-            <StorefrontPaymentsForm storefront={storefront} />
+            <FeatureGate feature="paystack_subaccounts">
+              <StorefrontPaymentsForm storefront={storefront} />
+            </FeatureGate>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-6">
             <Tabs value={tab} onValueChange={setTab}>
@@ -542,8 +548,13 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     value={formData.domain}
                     onChange={(e) => handleFieldChange("domain", e.target.value)}
                     className={errors.domain ? "border-red-500" : ""}
-                    disabled={updateStorefrontMutation.isPending}
+                    disabled={!canCustomDomain || updateStorefrontMutation.isPending}
                   />
+                  {!canCustomDomain && (
+                    <FeatureGate feature="custom_domains" mode="inline">
+                      <></>
+                    </FeatureGate>
+                  )}
                   {errors.domain && (
                     <p className="text-sm text-red-500">{errors.domain}</p>
                   )}
@@ -568,6 +579,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
               </TabsContent>
 
               <TabsContent value="seo" className="space-y-6">
+                <FeatureGate feature="custom_seo">
                 <div className="flex items-start gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-700">
                   <Rocket className="mt-0.5 h-4 w-4 shrink-0" />
                   <p>
@@ -783,6 +795,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     );
                   })}
                 </div>
+                </FeatureGate>
               </TabsContent>
             </Tabs>
 

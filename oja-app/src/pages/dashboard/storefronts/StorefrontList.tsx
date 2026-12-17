@@ -8,6 +8,7 @@ import { fetchStorefronts } from "@/api/storefronts/fetchStorefronts";
 import type { Storefront } from "@/types/storefront";
 import { useMemo } from "react";
 import { AppLoader } from "@/components/loaders/AppLoader";
+import { QuotaBanner } from "@/components/billing/FeatureGate";
 import { FadeUp } from "@oja/motion-design";
 import { motion } from "motion/react";
 
@@ -78,6 +79,8 @@ export default function StorefrontList() {
           </PermissionGuard>
         </div>
       </FadeUp>
+
+      <QuotaBanner resource="storefronts" />
 
       <FadeUp delay={0.1}>
         <Card className="ring-1 ring-black/5 shadow-sm">

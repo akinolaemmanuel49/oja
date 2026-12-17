@@ -18,6 +18,8 @@ import { Download, Mail, RefreshCw, Search, Users } from "lucide-react";
 import { fetchMailingSubscribers } from "@/api/marketing/fetchMailingSubscribers";
 import { fetchStorefronts } from "@/api/storefronts/fetchStorefronts";
 import { AppLoader } from "@/components/loaders/AppLoader";
+import { FeatureGate } from "@/components/billing/FeatureGate";
+import { useEntitlements } from "@/hooks/useEntitlements";
 
 function formatDate(value?: string | null) {
   if (!value) return "—";
@@ -28,6 +30,8 @@ function formatDate(value?: string | null) {
 }
 
 export default function MailingListPage() {
+  const { hasFeature } = useEntitlements();
+  const canUseMailing = hasFeature("mailing_list");
   const params = useParams<{ storeId: string }>();
   const lockedStoreId = params.storeId;
   const [storefrontFilter, setStorefrontFilter] = useState(
@@ -42,7 +46,7 @@ export default function MailingListPage() {
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
     queryFn: fetchStorefronts,
-    enabled: !lockedStoreId,
+    enabled: canUseMailing && !lockedStoreId,
   });
 
   const subscribersQuery = useQuery({
@@ -51,6 +55,7 @@ export default function MailingListPage() {
       fetchMailingSubscribers({
         storefrontId: selectedStore === "all" ? undefined : selectedStore,
       }),
+    enabled: canUseMailing,
   });
 
   const storefronts = storefrontsData?.data ?? [];
@@ -93,25 +98,28 @@ export default function MailingListPage() {
             Customers who joined your storefront newsletters.
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void subscribersQuery.refetch()}
-            disabled={subscribersQuery.isFetching}
-          >
-            <RefreshCw
-              className={`mr-2 h-4 w-4 ${subscribersQuery.isFetching ? "animate-spin" : ""}`}
-            />
-            Refresh
-          </Button>
-          <Button variant="outline" size="sm" onClick={exportCsv}>
-            <Download className="mr-2 h-4 w-4" />
-            Export CSV
-          </Button>
-        </div>
+        {canUseMailing && (
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void subscribersQuery.refetch()}
+              disabled={subscribersQuery.isFetching}
+            >
+              <RefreshCw
+                className={`mr-2 h-4 w-4 ${subscribersQuery.isFetching ? "animate-spin" : ""}`}
+              />
+              Refresh
+            </Button>
+            <Button variant="outline" size="sm" onClick={exportCsv}>
+              <Download className="mr-2 h-4 w-4" />
+              Export CSV
+            </Button>
+          </div>
+        )}
       </div>
 
+      <FeatureGate feature="mailing_list">
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardContent className="flex items-center gap-3 py-5">
@@ -240,6 +248,7 @@ export default function MailingListPage() {
           )}
         </CardContent>
       </Card>
+      </FeatureGate>
     </div>
   );
 }

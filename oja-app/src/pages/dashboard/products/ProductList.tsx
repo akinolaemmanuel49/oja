@@ -8,6 +8,7 @@ import { fetchProducts } from "@/api/products/fetchProducts";
 import type { Product } from "@/types/product";
 import { useMemo } from "react";
 import { AppLoader } from "@/components/loaders/AppLoader";
+import { QuotaBanner } from "@/components/billing/FeatureGate";
 import { ProductImageDisplay } from "./components/ProductImageDisplay";
 import { getVariantSkuDisplay } from "./helpers/getVariantSkuDisplay";
 import { getVariantPriceRange } from "./helpers/getVariantPriceRange";
@@ -98,6 +99,8 @@ export default function ProductList() {
           </PermissionGuard>
         </div>
       </FadeUp>
+
+      <QuotaBanner resource="products" />
 
       <FadeUp delay={0.1}>
         <Card className="ring-1 ring-black/5 shadow-sm">

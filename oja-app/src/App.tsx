@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
 
 import { Toaster } from "@oja/ui";
+import { EntitlementProvider } from "./contexts/EntitlementContext";
 import { PermissionProvider } from "./contexts/PermissionContext";
 import AppRoutes from "@/routes/routes";
 
@@ -13,10 +14,12 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <PermissionProvider>
-        <BrowserRouter>
-          <AppRoutes />
-          <Toaster />
-        </BrowserRouter>
+        <EntitlementProvider>
+          <BrowserRouter>
+            <AppRoutes />
+            <Toaster />
+          </BrowserRouter>
+        </EntitlementProvider>
       </PermissionProvider>
     </QueryClientProvider>
   );

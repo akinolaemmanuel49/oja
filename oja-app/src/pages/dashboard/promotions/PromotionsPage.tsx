@@ -27,6 +27,8 @@ import {
   type Coupon,
 } from "@/api/promotions/promotions";
 import { AppLoader } from "@/components/loaders/AppLoader";
+import { FeatureGate } from "@/components/billing/FeatureGate";
+import { useEntitlements } from "@/hooks/useEntitlements";
 
 type Tab = "coupons" | "referrals";
 
@@ -271,12 +273,15 @@ function ReferralForm({ onDone }: { onDone: () => void }) {
 
 export default function PromotionsPage() {
   const queryClient = useQueryClient();
+  const { hasFeature } = useEntitlements();
+  const canUsePromotions = hasFeature("promotions_coupons");
   const [tab, setTab] = useState<Tab>("coupons");
   const [showForm, setShowForm] = useState(false);
 
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
     queryFn: fetchStorefronts,
+    enabled: canUsePromotions,
   });
   const storefronts = useMemo(
     () => storefrontsData?.data ?? [],
@@ -286,12 +291,12 @@ export default function PromotionsPage() {
   const couponsQuery = useQuery({
     queryKey: ["coupons"],
     queryFn: () => fetchCoupons(),
-    enabled: tab === "coupons",
+    enabled: canUsePromotions && tab === "coupons",
   });
   const referralsQuery = useQuery({
     queryKey: ["referrals"],
     queryFn: () => fetchReferrals(),
-    enabled: tab === "referrals",
+    enabled: canUsePromotions && tab === "referrals",
   });
 
   const toggleMutation = useMutation({
@@ -312,15 +317,18 @@ export default function PromotionsPage() {
             Coupons, referral codes, and discounts across your storefronts.
           </p>
         </div>
-        <Button
-          onClick={() => setShowForm((v) => !v)}
-          variant={showForm ? "outline" : "primary"}
-        >
-          {showForm ? "Close form" : <><Plus className="mr-2 h-4 w-4" /> New {tab === "coupons" ? "coupon" : "referral"}</>}
-        </Button>
+        {canUsePromotions && (
+          <Button
+            onClick={() => setShowForm((v) => !v)}
+            variant={showForm ? "outline" : "primary"}
+          >
+            {showForm ? "Close form" : <><Plus className="mr-2 h-4 w-4" /> New {tab === "coupons" ? "coupon" : "referral"}</>}
+          </Button>
+        )}
       </div>
 
-      <div className="flex gap-2">
+      <FeatureGate feature="promotions_coupons">
+        <div className="flex gap-2">
         <Button
           variant={tab === "coupons" ? "primary" : "outline"}
           onClick={() => { setTab("coupons"); setShowForm(false); }}
@@ -463,6 +471,7 @@ export default function PromotionsPage() {
           )}
         </CardContent>
       </Card>
+      </FeatureGate>
     </div>
   );
 }
