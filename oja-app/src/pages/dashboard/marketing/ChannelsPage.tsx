@@ -128,6 +128,9 @@ export default function ChannelsPage() {
   // Connected channels state
   const [configStoreId, setConfigStoreId] = useState<string>("");
   const [draftHandles, setDraftHandles] = useState<Record<string, string>>({});
+  const [savingChannels, setSavingChannels] = useState<Set<ChannelType>>(
+    () => new Set(),
+  );
   const [draftShowOnStorefront, setDraftShowOnStorefront] = useState<
     Record<string, boolean>
   >({});
@@ -220,17 +223,38 @@ export default function ChannelsPage() {
       }),
   });
 
-  const upsertConfigMutation = useMutation({
-    mutationFn: upsertChannelConfig,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["channel-configs"] });
-      toast.success("Channel saved");
-    },
-    onError: (err) =>
+  const handleSaveChannel = async (payload: {
+    storefront_id: string;
+    channel_type: ChannelType;
+    label?: string;
+    handle_or_url: string;
+    is_enabled: boolean;
+    show_on_storefront: boolean;
+  }) => {
+    const channelType = payload.channel_type;
+    setSavingChannels((prev) => {
+      const next = new Set(prev);
+      next.add(channelType);
+      return next;
+    });
+    try {
+      await upsertChannelConfig(payload);
+      await queryClient.invalidateQueries({
+        queryKey: ["channel-configs", payload.storefront_id],
+      });
+      toast.success(`${payload.label ?? "Channel"} saved`);
+    } catch (err) {
       toast.error("Could not save channel", {
         description: err instanceof Error ? err.message : "Please try again.",
-      }),
-  });
+      });
+    } finally {
+      setSavingChannels((prev) => {
+        const next = new Set(prev);
+        next.delete(channelType);
+        return next;
+      });
+    }
+  };
 
   const toggleChannel = (ctype: ChannelType) => {
     setSelectedChannels((prev) =>
@@ -646,9 +670,11 @@ export default function ChannelsPage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={!handleValue.trim() || upsertConfigMutation.isPending}
+                            disabled={
+                              !handleValue.trim() || savingChannels.has(meta.type)
+                            }
                             onClick={() =>
-                              upsertConfigMutation.mutate({
+                              void handleSaveChannel({
                                 storefront_id: effectiveConfigStoreId,
                                 channel_type: meta.type,
                                 label: meta.label,
@@ -658,7 +684,7 @@ export default function ChannelsPage() {
                               })
                             }
                           >
-                            Save
+                            {savingChannels.has(meta.type) ? "Saving..." : "Save"}
                           </Button>
                         </div>
                       </div>
