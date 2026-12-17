@@ -17,7 +17,15 @@ from src.core.exceptions import (
     ValidationError,
 )
 from src.payments.service import paystack_configured
+from src.subscriptions.entitlements import (
+    FeatureCode,
+    check_feature_access,
+    effective_plan_code,
+    list_feature_catalog,
+    resolve_entitlements,
+)
 from src.subscriptions.schemas import (
+    FeatureMetaOut,
     PlanOut,
     SubscriptionCancelOut,
     SubscriptionCheckoutOut,
@@ -131,6 +139,7 @@ def _row_to_plan(row: Any) -> PlanOut:
         max_team_members=int(row["max_team_members"]),
         platform_fee_bps=int(row["platform_fee_bps"]),
         features=[str(f) for f in features],
+        entitlements=resolve_entitlements(str(row["code"])),
         is_active=bool(row["is_active"]),
     )
 
@@ -173,6 +182,7 @@ async def get_tenant_subscription_service(
         max_team_members=int(row["max_team_members"]),
         platform_fee_bps=int(row["platform_fee_bps"]),
         features=[str(f) for f in features],
+        entitlements=resolve_entitlements(str(row["plan_code"])),
         is_active=bool(row["is_active"]),
     )
 
@@ -181,6 +191,9 @@ async def get_tenant_subscription_service(
         products=_metric(int(counts.get("products_count") or 0), plan.max_products),
         team_members=_metric(int(counts.get("team_members_count") or 0), plan.max_team_members),
     )
+
+    entitlements = resolve_entitlements(row["plan_code"], status=row["status"])
+    feature_catalog = [FeatureMetaOut(**item) for item in list_feature_catalog()]
 
     return TenantSubscriptionOut(
         id=row["id"],
@@ -193,6 +206,8 @@ async def get_tenant_subscription_service(
         current_period_end=row["current_period_end"],
         cancel_at_period_end=bool(row["cancel_at_period_end"]),
         platform_fee_bps=plan.platform_fee_bps,
+        entitlements=entitlements,
+        feature_catalog=feature_catalog,
         plan=plan,
         usage=usage,
     )
@@ -233,12 +248,34 @@ async def enforce_tenant_quota(
     """Verify the tenant has remaining quota for the target resource."""
     sub = await get_tenant_subscription_service(db, tenant_id)
     metric = getattr(sub.usage, resource)
+    eff_code = effective_plan_code(sub.plan_code, sub.status)
+    limit = metric.limit
+    plan_name = sub.plan_name
+    if eff_code != sub.plan_code:
+        free_res = await db.execute(GET_PLAN_QUERY, {"plan_code": eff_code})
+        free_row = free_res.mappings().first()
+        if free_row:
+            limit = int(free_row[f"max_{resource}"])
+            plan_name = str(free_row["name"])
     check_quota_limit(
-        plan_name=sub.plan_name,
-        plan_code=sub.plan_code,
+        plan_name=plan_name,
+        plan_code=eff_code,
         resource=resource,
         used=metric.used,
-        limit=metric.limit,
+        limit=limit,
+    )
+
+
+async def enforce_tenant_feature(
+    db: AsyncSession, tenant_id: str, feature: FeatureCode
+) -> None:
+    """Verify the tenant's active subscription plan unlocks `feature`."""
+    sub = await get_tenant_subscription_service(db, tenant_id)
+    check_feature_access(
+        feature=feature,
+        plan_code=sub.plan_code,
+        plan_name=sub.plan_name,
+        status=sub.status,
     )
 
 

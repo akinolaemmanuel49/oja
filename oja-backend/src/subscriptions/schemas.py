@@ -1,10 +1,18 @@
 """Pydantic schemas for subscription plans, tenant usage, and billing flows."""
 
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+
+class FeatureMetaOut(BaseModel):
+    code: str
+    label: str
+    description: str
+    min_plan: str
+    category: str
 
 
 class PlanOut(BaseModel):
@@ -19,6 +27,7 @@ class PlanOut(BaseModel):
     max_team_members: int
     platform_fee_bps: int
     features: List[str] = Field(default_factory=list)
+    entitlements: Dict[str, bool] = Field(default_factory=dict)
     is_active: bool = True
 
 
@@ -45,6 +54,8 @@ class TenantSubscriptionOut(BaseModel):
     current_period_end: Optional[datetime] = None
     cancel_at_period_end: bool = False
     platform_fee_bps: int
+    entitlements: Dict[str, bool] = Field(default_factory=dict)
+    feature_catalog: List[FeatureMetaOut] = Field(default_factory=list)
     plan: PlanOut
     usage: TenantUsageOut
 

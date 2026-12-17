@@ -51,6 +51,11 @@ class QuotaExceededError(AppError):
     code = "QUOTA_EXCEEDED"
 
 
+class FeatureNotAllowedError(AppError):
+    status_code = 402
+    code = "FEATURE_NOT_AVAILABLE"
+
+
 class ExternalServiceError(AppError):
     status_code = 502
     code = "EXTERNAL_SERVICE_ERROR"
