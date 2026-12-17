@@ -11,7 +11,8 @@ import {
   CreditCard,
   ReceiptText,
   TrendingUp,
-  Mail,
+  Megaphone,
+  LifeBuoy,
   TicketPercent,
 } from "lucide-react";
 import {
@@ -31,6 +32,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { getDashboardData } from "@/api/analytics/getDashboardData";
 import { fetchSubscription } from "@/api/billing/fetchSubscription";
 import { fetchCommerceAnalytics } from "@/api/analytics/fetchCommerceAnalytics";
+import { fetchManageTickets } from "@/api/support/support";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import { AppHref } from "@/routes/constants";
 
@@ -60,6 +62,15 @@ export default function DashboardHome() {
     queryFn: () => fetchCommerceAnalytics({ days: 30, limit: 5 }),
     enabled: has("analytics:read") && Boolean(userWithPermissions?.user),
   });
+
+  const { data: openTicketsData } = useQuery({
+    queryKey: ["support-tickets-home-open"],
+    queryFn: () => fetchManageTickets({ status: "open" }),
+    enabled: has("orders:read") && Boolean(userWithPermissions?.user),
+    retry: false,
+  });
+  const openTicketsCount =
+    openTicketsData?.counts?.open ?? openTicketsData?.items?.length ?? 0;
 
   const kpiCards = useMemo(() => {
     const all = [
@@ -130,11 +141,18 @@ export default function DashboardHome() {
       icon: <TrendingUp className="h-4 w-4 text-sky-600" />,
     },
     {
-      label: "View mailing list",
-      description: "Manage newsletter subscribers and name collection",
-      href: AppHref.mailingListRoute,
+      label: "Channels & campaigns",
+      description: "Design WYSIWYG emails, social posts, and manage connected channels",
+      href: AppHref.channelsRoute,
       permission: "marketing:read",
-      icon: <Mail className="h-4 w-4 text-pink-600" />,
+      icon: <Megaphone className="h-4 w-4 text-pink-600" />,
+    },
+    {
+      label: "Customer support",
+      description: "Reply to storefront shopper tickets and order inquiries",
+      href: AppHref.supportRoute,
+      permission: "orders:read",
+      icon: <LifeBuoy className="h-4 w-4 text-teal-600" />,
     },
     {
       label: "Create a promotion",
@@ -215,13 +233,26 @@ export default function DashboardHome() {
               </CardTitle>
               <CardDescription>Paid orders and revenue in the last 30 days.</CardDescription>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => navigate(AppHref.analyticsRoute)}
-            >
-              Full analytics <ArrowRight className="ml-1 h-3.5 w-3.5" />
-            </Button>
+            <div className="flex items-center gap-2">
+              {openTicketsCount > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate(AppHref.supportRoute)}
+                  className="border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                >
+                  <LifeBuoy className="mr-1.5 h-3.5 w-3.5" />
+                  {openTicketsCount} open ticket{openTicketsCount === 1 ? "" : "s"}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate(AppHref.analyticsRoute)}
+              >
+                Full analytics <ArrowRight className="ml-1 h-3.5 w-3.5" />
+              </Button>
+            </div>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-3">
             <div>
