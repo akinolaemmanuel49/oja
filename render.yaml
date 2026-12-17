@@ -59,6 +59,10 @@ services:
         value: public/logo.png
       - key: VITE_META_BANNER
         sync: false
+      - key: VITE_STOREFRONT_BASE_URL
+        sync: false
+      - key: VITE_STOREFRONT_ROUTING_MODE
+        value: path
 
   - type: web
     name: oja-storefront
