@@ -336,6 +336,17 @@ async def update_storefront_product_service(
         )
 
         row = result.mappings().first()
+        if row and data.is_visible is False:
+            try:
+                from src.storefronts.checklist import (
+                    evaluate_and_reconcile_storefront_checklist,
+                )
+
+                await evaluate_and_reconcile_storefront_checklist(
+                    db, storefront_id, verify_paystack=False, notify=True
+                )
+            except Exception:
+                pass
         return dict(row) if row else None
 
     except ValueError:
@@ -379,7 +390,19 @@ async def remove_product_from_storefront_service(
         {"storefront_id": storefront_id, "product_id": product_id},
     )
 
-    return result.scalar_one_or_none() is not None
+    removed = result.scalar_one_or_none() is not None
+    if removed:
+        try:
+            from src.storefronts.checklist import (
+                evaluate_and_reconcile_storefront_checklist,
+            )
+
+            await evaluate_and_reconcile_storefront_checklist(
+                db, storefront_id, verify_paystack=False, notify=True
+            )
+        except Exception:
+            pass
+    return removed
 
 
 async def bulk_add_products_to_storefront_service(
