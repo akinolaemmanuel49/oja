@@ -1,14 +1,15 @@
 """Billing and tenant subscription API routes."""
 
-from typing import List
+from typing import List, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.dependencies import get_current_user, get_db, require_permission
 from src.subscriptions.schemas import (
     NotificationEmailsOut,
     NotificationEmailsUpdateIn,
+    PlanChangeCheckOut,
     PlanOut,
     SubscriptionCancelOut,
     SubscriptionCheckoutIn,
@@ -18,6 +19,7 @@ from src.subscriptions.schemas import (
 )
 from src.subscriptions.service import (
     cancel_subscription_service,
+    check_plan_change_service,
     get_tenant_notification_emails_service,
     get_tenant_subscription_service,
     initialize_subscription_checkout_service,
@@ -48,6 +50,19 @@ async def get_tenant_subscription(
     if not tenant_id:
         raise HTTPException(status_code=403, detail="No tenant associated with user")
     return await get_tenant_subscription_service(db, str(tenant_id))
+
+
+@subscriptions_router.get("/plan-change-check", response_model=PlanChangeCheckOut)
+async def check_plan_change(
+    target_plan: Literal["free", "growth", "enterprise"] = Query(...),
+    current_user: dict = Depends(require_permission("billing:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check paid-plan switch locks and downgrade quota/feature conflicts."""
+    tenant_id = current_user.get("tenant_id")
+    if not tenant_id:
+        raise HTTPException(status_code=403, detail="No tenant associated with user")
+    return await check_plan_change_service(db, str(tenant_id), target_plan)
 
 
 @subscriptions_router.post("/checkout", response_model=SubscriptionCheckoutOut)

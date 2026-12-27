@@ -97,3 +97,22 @@ class NotificationEmailsOut(BaseModel):
 class NotificationEmailsUpdateIn(BaseModel):
     primary_email: EmailStr
     extra_emails: List[EmailStr] = Field(default_factory=list, max_length=2)
+
+
+class PlanConflictOut(BaseModel):
+    kind: Literal["quota", "feature"]
+    code: str
+    label: str
+    detail: str
+
+
+class PlanChangeCheckOut(BaseModel):
+    current_plan_code: str
+    target_plan_code: str
+    direction: Literal["upgrade", "downgrade", "same"]
+    allowed: bool
+    blocked_by_active_paid_plan: bool
+    has_warnings: bool = False
+    quota_conflicts: List[PlanConflictOut] = Field(default_factory=list)
+    feature_conflicts: List[PlanConflictOut] = Field(default_factory=list)
+    summary: str

@@ -61,6 +61,8 @@ class StorefrontOut(BaseModel):
     paystack_subaccount_code: Optional[str] = None
     unpublish_scheduled_at: Optional[datetime] = None
     unpublish_reason: Optional[str] = None
+    promotions_coupons_enabled: bool = True
+    promotions_referrals_enabled: bool = True
     deleted_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime

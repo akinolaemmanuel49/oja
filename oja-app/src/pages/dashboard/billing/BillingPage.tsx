@@ -38,6 +38,10 @@ import {
   updateNotificationEmails,
   type NotificationEmailsConfig,
 } from "@/api/billing/notificationEmails";
+import {
+  checkPlanChange,
+  type PlanChangeCheck,
+} from "@/api/billing/checkPlanChange";
 import type { BillingInterval, PlanTier, UsageMetric } from "@/types/billing";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import type { AxiosError } from "axios";
@@ -164,6 +168,10 @@ export default function BillingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const [activePlanTarget, setActivePlanTarget] = useState<string | null>(null);
+  const [downgradeCheck, setDowngradeCheck] = useState<PlanChangeCheck | null>(null);
+  const [checkingPlanCode, setCheckingPlanCode] = useState<string | null>(null);
+
+  const planRank: Record<string, number> = { free: 0, growth: 1, enterprise: 2 };
 
   const { data: plans = [], isLoading: isLoadingPlans } = useQuery({
     queryKey: ["billing-plans"],
@@ -444,114 +452,213 @@ export default function BillingPage() {
           </p>
         </div>
 
-        <div className="grid gap-5 md:grid-cols-3">
-          {plans.map((plan) => {
-            const isCurrent = subscription?.plan_code === plan.code;
-            const priceKobo =
-              interval === "yearly"
-                ? plan.price_yearly_kobo
-                : plan.price_monthly_kobo;
-            const monthlyEquivalent =
-              interval === "yearly" && priceKobo > 0
-                ? Math.round(priceKobo / 12)
-                : priceKobo;
-            const isRecommended = plan.code === "growth";
+        {(() => {
+          const isOnActivePaidPlan = Boolean(
+            subscription &&
+              subscription.plan_code !== "free" &&
+              (subscription.status === "active" ||
+                subscription.status === "trialing"),
+          );
+          return (
+            <>
+              {isOnActivePaidPlan && (
+                <Alert>
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertDescription className="text-xs">
+                    You are currently on an active paid plan ({subscription?.plan_name}). Direct plan switching is disabled while an active paid subscription is running — cancel your current subscription first or wait until the billing period ends.
+                  </AlertDescription>
+                </Alert>
+              )}
 
-            return (
-              <Card
-                key={plan.code}
-                className={`flex flex-col justify-between transition-all ${
-                  isRecommended
-                    ? "border-primary/60 ring-1 ring-primary/15 shadow-md"
-                    : "border-border/80"
-                }`}
-              >
-                <CardHeader className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-base">{plan.name}</CardTitle>
-                    {isCurrent ? (
-                      <Badge variant="secondary">Current</Badge>
-                    ) : isRecommended ? (
-                      <Badge variant="default">
-                        <Sparkles className="h-3 w-3" />
-                        Popular
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-3xl font-semibold tracking-tight tabular-nums">
-                      {formatNairaFromKobo(monthlyEquivalent)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      / month
-                      {interval === "yearly" && priceKobo > 0
-                        ? ` (${formatNairaFromKobo(priceKobo)} billed yearly)`
-                        : ""}
-                    </span>
-                  </div>
-                  <CardDescription>{plan.description}</CardDescription>
-                </CardHeader>
-
-                <CardContent className="flex flex-1 flex-col justify-between space-y-6">
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-muted/40 p-2.5 text-center text-xs">
-                      <div>
-                        <div className="font-semibold tabular-nums text-foreground">
-                          {formatLimit(plan.max_storefronts)}
-                        </div>
-                        <div className="text-[11px] text-muted-foreground">Stores</div>
-                      </div>
-                      <div>
-                        <div className="font-semibold tabular-nums text-foreground">
-                          {formatLimit(plan.max_products)}
-                        </div>
-                        <div className="text-[11px] text-muted-foreground">Products</div>
-                      </div>
-                      <div>
-                        <div className="font-semibold tabular-nums text-foreground">
-                          {formatLimit(plan.max_team_members)}
-                        </div>
-                        <div className="text-[11px] text-muted-foreground">Seats</div>
-                      </div>
+              {downgradeCheck && (
+                <Alert
+                  className={
+                    downgradeCheck.has_warnings
+                      ? "border-amber-200 bg-amber-50/70 text-amber-950"
+                      : undefined
+                  }
+                >
+                  <AlertDescription className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        Downgrade readiness check ({downgradeCheck.current_plan_code} → {downgradeCheck.target_plan_code}):
+                      </span>
+                      <button
+                        type="button"
+                        className="underline text-muted-foreground hover:text-foreground"
+                        onClick={() => setDowngradeCheck(null)}
+                      >
+                        Dismiss
+                      </button>
                     </div>
+                    <p>{downgradeCheck.summary}</p>
+                    {downgradeCheck.quota_conflicts.length > 0 && (
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {downgradeCheck.quota_conflicts.map((c) => (
+                          <li key={c.code}>
+                            <strong>{c.label}:</strong> {c.detail}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {downgradeCheck.feature_conflicts.length > 0 && (
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {downgradeCheck.feature_conflicts.map((c) => (
+                          <li key={c.code}>
+                            <strong>{c.label}:</strong> {c.detail}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
 
-                    <ul className="space-y-2 text-xs text-muted-foreground">
-                      {plan.features.map((feat) => (
-                        <li key={feat} className="flex items-start gap-2">
-                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                          <span>{feat}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+              <div className="grid gap-5 md:grid-cols-3">
+                {plans.map((plan) => {
+                  const isCurrent = subscription?.plan_code === plan.code;
+                  const currentRank = planRank[subscription?.plan_code ?? "free"] ?? 0;
+                  const targetRank = planRank[plan.code] ?? 0;
+                  const isDowngrade = targetRank < currentRank;
+                  const priceKobo =
+                    interval === "yearly"
+                      ? plan.price_yearly_kobo
+                      : plan.price_monthly_kobo;
+                  const monthlyEquivalent =
+                    interval === "yearly" && priceKobo > 0
+                      ? Math.round(priceKobo / 12)
+                      : priceKobo;
+                  const isRecommended = plan.code === "growth";
 
-                  <Button
-                    variant={
-                      isCurrent
-                        ? "outline"
-                        : isRecommended
-                          ? "primary"
-                          : "secondary"
-                    }
-                    size="sm"
-                    className="w-full"
-                    disabled={isCurrent || checkoutMutation.isPending}
-                    loading={
-                      checkoutMutation.isPending && activePlanTarget === plan.code
-                    }
-                    onClick={() => handleSelectPlan(plan)}
-                  >
-                    {isCurrent
-                      ? "Current Plan"
-                      : plan.code === "free"
-                        ? "Switch to Starter"
-                        : `Upgrade to ${plan.name}`}
-                  </Button>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+                  return (
+                    <Card
+                      key={plan.code}
+                      className={`flex flex-col justify-between transition-all ${
+                        isRecommended
+                          ? "border-primary/60 ring-1 ring-primary/15 shadow-md"
+                          : "border-border/80"
+                      }`}
+                    >
+                      <CardHeader className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <CardTitle className="text-base">{plan.name}</CardTitle>
+                          {isCurrent ? (
+                            <Badge variant="secondary">Current</Badge>
+                          ) : isRecommended ? (
+                            <Badge variant="default">
+                              <Sparkles className="h-3 w-3" />
+                              Popular
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <div className="flex items-baseline gap-1">
+                          <span className="text-3xl font-semibold tracking-tight tabular-nums">
+                            {formatNairaFromKobo(monthlyEquivalent)}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            / month
+                            {interval === "yearly" && priceKobo > 0
+                              ? ` (${formatNairaFromKobo(priceKobo)} billed yearly)`
+                              : ""}
+                          </span>
+                        </div>
+                        <CardDescription>{plan.description}</CardDescription>
+                      </CardHeader>
+
+                      <CardContent className="flex flex-1 flex-col justify-between space-y-6">
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-muted/40 p-2.5 text-center text-xs">
+                            <div>
+                              <div className="font-semibold tabular-nums text-foreground">
+                                {formatLimit(plan.max_storefronts)}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">Stores</div>
+                            </div>
+                            <div>
+                              <div className="font-semibold tabular-nums text-foreground">
+                                {formatLimit(plan.max_products)}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">Products</div>
+                            </div>
+                            <div>
+                              <div className="font-semibold tabular-nums text-foreground">
+                                {formatLimit(plan.max_team_members)}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">Seats</div>
+                            </div>
+                          </div>
+
+                          <ul className="space-y-2 text-xs text-muted-foreground">
+                            {plan.features.map((feat) => (
+                              <li key={feat} className="flex items-start gap-2">
+                                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                <span>{feat}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="space-y-2">
+                          <Button
+                            variant={
+                              isCurrent
+                                ? "outline"
+                                : isRecommended
+                                  ? "primary"
+                                  : "secondary"
+                            }
+                            size="sm"
+                            className="w-full"
+                            disabled={
+                              isCurrent ||
+                              isOnActivePaidPlan ||
+                              checkoutMutation.isPending
+                            }
+                            loading={
+                              checkoutMutation.isPending &&
+                              activePlanTarget === plan.code
+                            }
+                            onClick={() => handleSelectPlan(plan)}
+                          >
+                            {isCurrent
+                              ? "Current Plan"
+                              : isOnActivePaidPlan
+                                ? "Cancel current plan to switch"
+                                : plan.code === "free"
+                                  ? "Switch to Starter"
+                                  : `Upgrade to ${plan.name}`}
+                          </Button>
+                          {isDowngrade && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="w-full text-xs text-muted-foreground"
+                              loading={checkingPlanCode === plan.code}
+                              onClick={async () => {
+                                setCheckingPlanCode(plan.code);
+                                try {
+                                  const res = await checkPlanChange(plan.code);
+                                  setDowngradeCheck(res);
+                                } catch {
+                                  toast.error("Could not check downgrade readiness");
+                                } finally {
+                                  setCheckingPlanCode(null);
+                                }
+                              }}
+                            >
+                              Check downgrade readiness
+                            </Button>
+                          )}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            </>
+          );
+        })()}
       </div>
 
       {alertEmails && (

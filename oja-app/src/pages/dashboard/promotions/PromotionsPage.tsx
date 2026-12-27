@@ -275,16 +275,18 @@ function ReferralForm({ onDone }: { onDone: () => void }) {
 export default function PromotionsPage() {
   const queryClient = useQueryClient();
   const { hasFeature } = useEntitlements();
-  const canUsePromotions = hasFeature("promotions_coupons");
+  const canUseCoupons = hasFeature("promotions_coupons");
+  const canUseReferrals = hasFeature("promotions_referrals");
   const [tab, setTab] = useState<Tab>("coupons");
   const [showForm, setShowForm] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  const canWriteActiveTab = tab === "coupons" ? canUseCoupons : canUseReferrals;
+
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
     queryFn: fetchStorefronts,
-    enabled: canUsePromotions,
   });
   const storefronts = useMemo(
     () => storefrontsData?.data ?? [],
@@ -294,12 +296,12 @@ export default function PromotionsPage() {
   const couponsQuery = useQuery({
     queryKey: ["coupons"],
     queryFn: () => fetchCoupons(),
-    enabled: canUsePromotions && tab === "coupons",
+    enabled: tab === "coupons",
   });
   const referralsQuery = useQuery({
     queryKey: ["referrals"],
     queryFn: () => fetchReferrals(),
-    enabled: canUsePromotions && tab === "referrals",
+    enabled: tab === "referrals",
   });
 
   const toggleMutation = useMutation({
@@ -332,7 +334,7 @@ export default function PromotionsPage() {
             Coupons, referral codes, and discounts across your storefronts.
           </p>
         </div>
-        {canUsePromotions && (
+        {canWriteActiveTab && (
           <Button
             onClick={() => setShowForm((v) => !v)}
             variant={showForm ? "outline" : "primary"}
@@ -342,8 +344,16 @@ export default function PromotionsPage() {
         )}
       </div>
 
-      <FeatureGate feature="promotions_coupons">
-        <div className="flex gap-2">
+      {!canWriteActiveTab && (
+        <FeatureGate
+          feature={tab === "coupons" ? "promotions_coupons" : "promotions_referrals"}
+          mode="inline"
+        >
+          <></>
+        </FeatureGate>
+      )}
+
+      <div className="flex gap-2">
         <Button
           variant={tab === "coupons" ? "primary" : "outline"}
           onClick={() => { setTab("coupons"); setShowForm(false); setPage(1); }}
@@ -358,7 +368,8 @@ export default function PromotionsPage() {
         </Button>
       </div>
 
-      {showForm &&
+      {canWriteActiveTab &&
+        showForm &&
         (tab === "coupons" ? (
           <CouponForm onDone={() => setShowForm(false)} />
         ) : (
@@ -431,7 +442,7 @@ export default function PromotionsPage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={toggleMutation.isPending}
+                            disabled={!canUseCoupons || toggleMutation.isPending}
                             onClick={() => toggleMutation.mutate({ id: coupon.id, active: !coupon.is_active })}
                           >
                             {coupon.is_active ? "Pause" : "Activate"}
@@ -500,7 +511,6 @@ export default function PromotionsPage() {
           )}
         </CardContent>
       </Card>
-      </FeatureGate>
     </div>
   );
 }

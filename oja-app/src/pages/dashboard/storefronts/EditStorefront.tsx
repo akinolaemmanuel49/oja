@@ -248,6 +248,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
   const queryClient = useQueryClient();
   const { hasFeature } = useEntitlements();
   const canCustomDomain = hasFeature("custom_domains");
+  const canCustomSeo = hasFeature("custom_seo");
 
   const {
     data: checklist,
@@ -569,7 +570,11 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
               </TabsContent>
 
               <TabsContent value="seo" className="space-y-6">
-                <FeatureGate feature="custom_seo">
+                {!canCustomSeo && (
+                  <FeatureGate feature="custom_seo" mode="inline">
+                    <></>
+                  </FeatureGate>
+                )}
                 <div className="flex items-start gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-700">
                   <Rocket className="mt-0.5 h-4 w-4 shrink-0" />
                   <p>
@@ -587,7 +592,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     onChange={(e) =>
                       handleFieldChange("meta_title", e.target.value)
                     }
-                    disabled={updateStorefrontMutation.isPending}
+                    disabled={!canCustomSeo || updateStorefrontMutation.isPending}
                   />
                   <p className="text-xs text-gray-500">
                     {formData.meta_title?.length ?? 0}/{SEO_MAX_TITLE} characters
@@ -604,7 +609,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     onChange={(e) =>
                       handleFieldChange("meta_description", e.target.value)
                     }
-                    disabled={updateStorefrontMutation.isPending}
+                    disabled={!canCustomSeo || updateStorefrontMutation.isPending}
                   />
                   <p className="text-xs text-gray-500">
                     {formData.meta_description?.length ?? 0}/{SEO_MAX_DESCRIPTION}{" "}
@@ -617,7 +622,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                   label="Social Preview Image"
                   value={formData.og_image || ""}
                   placeholder="https://… (used for OG and Twitter cards)"
-                  disabled={updateStorefrontMutation.isPending}
+                  disabled={!canCustomSeo || updateStorefrontMutation.isPending}
                   onChange={(v) => handleFieldChange("og_image", v)}
                 />
 
@@ -626,7 +631,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                   label="Favicon"
                   value={formData.favicon || ""}
                   placeholder="https://… (browser tab icon)"
-                  disabled={updateStorefrontMutation.isPending}
+                  disabled={!canCustomSeo || updateStorefrontMutation.isPending}
                   onChange={(v) => handleFieldChange("favicon", v)}
                 />
 
@@ -785,7 +790,6 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     );
                   })}
                 </div>
-                </FeatureGate>
               </TabsContent>
             </Tabs>
 
