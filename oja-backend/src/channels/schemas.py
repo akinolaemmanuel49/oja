@@ -58,6 +58,7 @@ class EmailTemplateUpsertIn(BaseModel):
     header_json: Dict[str, Any] = Field(default_factory=dict)
     footer_json: Dict[str, Any] = Field(default_factory=dict)
     theme_json: Dict[str, Any] = Field(default_factory=dict)
+    transactional_json: Optional[Dict[str, Any]] = None
 
 
 class EmailTemplateOut(BaseModel):
@@ -67,8 +68,23 @@ class EmailTemplateOut(BaseModel):
     header_json: Dict[str, Any] = Field(default_factory=dict)
     footer_json: Dict[str, Any] = Field(default_factory=dict)
     theme_json: Dict[str, Any] = Field(default_factory=dict)
+    transactional_json: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
+
+
+class TransactionalPreviewIn(BaseModel):
+    kind: Literal["order_confirmation", "order_status"] = "order_confirmation"
+    store_name: str = Field(default="Your Store", max_length=120)
+    header_json: Dict[str, Any] = Field(default_factory=dict)
+    footer_json: Dict[str, Any] = Field(default_factory=dict)
+    theme_json: Dict[str, Any] = Field(default_factory=dict)
+    transactional_json: Dict[str, Any] = Field(default_factory=dict)
+
+
+class TransactionalPreviewOut(BaseModel):
+    subject: str
+    html: str
 
 
 class CampaignCreateIn(BaseModel):

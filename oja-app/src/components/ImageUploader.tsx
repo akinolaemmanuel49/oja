@@ -1,7 +1,12 @@
 import { useState, useCallback } from "react";
 import { Button,Input,Label,Card,CardContent,CardHeader,CardTitle,Progress } from "@oja/ui";
-import { Upload, ImageIcon, Trash2, Star } from "lucide-react";
+import { Upload, ImageIcon, Trash2, Star, HardDrive } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  isGoogleDriveConfigured,
+  isGoogleDrivePickerEnabled,
+  pickImagesFromGoogleDrive,
+} from "@/lib/googleDrivePicker";
 
 import { CLOUDINARY_NAME } from "@/config";
 
@@ -133,6 +138,35 @@ export function ImageUploader({
     onImagesChange(urls, main);
   };
 
+  const handleGoogleDrivePick = async () => {
+    setUploading(true);
+    setError(null);
+    try {
+      const pickedUrls = await pickImagesFromGoogleDrive({ multiple: true });
+      if (pickedUrls.length === 0) return;
+      const remaining = Math.max(0, maxImages - images.length);
+      const nextItems: UploadedImage[] = pickedUrls
+        .slice(0, remaining)
+        .map((url) => ({
+          url,
+          public_id: url.split("/").pop() || "",
+          isMain: false,
+        }));
+      if (nextItems.length > 0) {
+        const updated = [...images, ...nextItems];
+        if (!updated.some((img) => img.isMain) && updated.length > 0) {
+          updated[0].isMain = true;
+        }
+        setImages(updated);
+        notifyParent(updated);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Google Drive upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -167,6 +201,31 @@ export function ImageUploader({
             </div>
           </Label>
         </div>
+
+        {isGoogleDrivePickerEnabled() && (
+          <div className="flex justify-center">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={
+                !isGoogleDriveConfigured() ||
+                uploading ||
+                images.length >= maxImages
+              }
+              onClick={() => void handleGoogleDrivePick()}
+              className="gap-1.5"
+              title={
+                isGoogleDriveConfigured()
+                  ? "Pick images from Google Drive"
+                  : "Configure VITE_GOOGLE_DRIVE_CLIENT_ID and VITE_GOOGLE_API_KEY"
+              }
+            >
+              <HardDrive className="h-4 w-4" />
+              Pick from Google Drive
+            </Button>
+          </div>
+        )}
 
         {uploading && (
           <div className="space-y-2">

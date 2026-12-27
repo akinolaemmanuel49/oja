@@ -108,6 +108,7 @@ def resolve_entitlements(
     *,
     status: str = "active",
     overrides: Optional[Dict[str, bool]] = None,
+    global_flags: Optional[Dict[str, bool]] = None,
 ) -> Dict[str, bool]:
     """Compute boolean entitlements for every registered feature."""
     eff_code = effective_plan_code(plan_code, status)
@@ -120,6 +121,10 @@ def resolve_entitlements(
         for code, allowed in overrides.items():
             if code in entitlements:
                 entitlements[code] = bool(allowed)
+    if global_flags:
+        for code, enabled in global_flags.items():
+            if code in entitlements and enabled is False:
+                entitlements[code] = False
     return entitlements
 
 
@@ -130,11 +135,23 @@ def check_feature_access(
     plan_name: str,
     status: str = "active",
     overrides: Optional[Dict[str, bool]] = None,
+    global_flags: Optional[Dict[str, bool]] = None,
 ) -> None:
     """Raise FeatureNotAllowedError if the tenant cannot use `feature`."""
     defn = FEATURE_REGISTRY[feature]
+    if global_flags and global_flags.get(feature) is False:
+        raise FeatureNotAllowedError(
+            f"{defn.label} is currently disabled platform-wide by an administrator.",
+            details={
+                "feature": defn.code,
+                "feature_label": defn.label,
+                "plan_code": plan_code,
+                "required_plan": defn.min_plan,
+                "disabled_globally": True,
+            },
+        )
     entitlements = resolve_entitlements(
-        plan_code, status=status, overrides=overrides
+        plan_code, status=status, overrides=overrides, global_flags=global_flags
     )
     if entitlements.get(feature, False):
         return

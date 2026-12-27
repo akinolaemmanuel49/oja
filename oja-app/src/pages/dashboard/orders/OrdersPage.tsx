@@ -40,6 +40,7 @@ import {
   isTerminal,
 } from "@/components/orders/orderStatus";
 import { usePermissions } from "@/hooks/usePermissions";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 import { FadeUp } from "@oja/motion-design";
 import { motion } from "motion/react";
 
@@ -66,6 +67,8 @@ export default function OrdersPage() {
   const [paymentDomain, setPaymentDomain] = useState<"all" | "test" | "live">("all");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -119,6 +122,17 @@ export default function OrdersPage() {
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
     );
   }, [ordersQuery.data, statusFilter, search]);
+
+  const totalOrdersPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safeOrdersPage = Math.min(page, totalOrdersPages);
+  const pagedOrders = useMemo(
+    () =>
+      filtered.slice(
+        (safeOrdersPage - 1) * pageSize,
+        safeOrdersPage * pageSize,
+      ),
+    [filtered, safeOrdersPage, pageSize],
+  );
 
   const updateMutation = useMutation({
     mutationFn: ({ orderId, status }: { orderId: string; status: OrderStatus }) =>
@@ -344,7 +358,7 @@ export default function OrdersPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filtered.map((order, i) => (
+                      {pagedOrders.map((order, i) => (
                         <motion.tr
                           key={order.id}
                           initial={{ opacity: 0, y: 6 }}
@@ -444,7 +458,7 @@ export default function OrdersPage() {
 
                 {/* Mobile cards */}
                 <div className="divide-y md:hidden">
-                  {filtered.map((order) => (
+                  {pagedOrders.map((order) => (
                     <div
                       key={order.id}
                       onClick={() => handleOpenOrder(order)}
@@ -509,6 +523,15 @@ export default function OrdersPage() {
                       </div>
                     </div>
                   ))}
+                </div>
+                <div className="px-4 pb-4">
+                  <PaginationBar
+                    page={safeOrdersPage}
+                    pageSize={pageSize}
+                    total={filtered.length}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                  />
                 </div>
               </>
             )}

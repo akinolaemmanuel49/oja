@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Check,
   Copy,
+  HardDrive,
   Heading1,
   Image as ImageIcon,
   LayoutTemplate,
@@ -33,6 +34,11 @@ import {
 } from "@/api/channels/channels";
 import { Button, Input, Label, Textarea, toast } from "@oja/ui";
 import { uploadImageToCloudinary } from "@/lib/cloudinaryUpload";
+import {
+  isGoogleDriveConfigured,
+  isGoogleDrivePickerEnabled,
+  pickImagesFromGoogleDrive,
+} from "@/lib/googleDrivePicker";
 import {
   createBlock,
   createDefaultCampaignBlocks,
@@ -409,6 +415,26 @@ export function EmailCampaignStudio({
         err instanceof Error
           ? err.message
           : "Image upload failed. You can paste an image URL instead.",
+      );
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
+
+  const handleDrivePick = async (
+    target: string,
+    onUrl: (url: string) => void,
+  ) => {
+    setUploadingTarget(target);
+    try {
+      const urls = await pickImagesFromGoogleDrive({ multiple: false });
+      if (urls[0]) {
+        onUrl(urls[0]);
+        toast.success("Image selected from Google Drive");
+      }
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "Google Drive upload failed",
       );
     } finally {
       setUploadingTarget(null);
@@ -1648,6 +1674,26 @@ export function EmailCampaignStudio({
                           <Upload className="h-3.5 w-3.5" />
                         )}
                       </Button>
+                      {isGoogleDrivePickerEnabled() && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            void handleDrivePick(`social-${activeChannel}`, (url) =>
+                              updateSocialDraft(activeChannel, { mediaUrl: url }),
+                            )
+                          }
+                          disabled={
+                            !isGoogleDriveConfigured() ||
+                            uploadingTarget === `social-${activeChannel}`
+                          }
+                          className="h-8 px-2.5 shrink-0"
+                          title="Pick from Google Drive"
+                        >
+                          <HardDrive className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                     </div>
                   </div>
 
@@ -1789,6 +1835,28 @@ export function EmailCampaignStudio({
                       <Upload className="h-3.5 w-3.5" />
                     )}
                   </Button>
+                  {isGoogleDrivePickerEnabled() && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        void handleDrivePick("logo", (url) =>
+                          setTemplate((prev) => ({
+                            ...prev,
+                            header: { ...prev.header, logoUrl: url },
+                          })),
+                        )
+                      }
+                      disabled={
+                        !isGoogleDriveConfigured() || uploadingTarget === "logo"
+                      }
+                      className="h-8 px-2.5 shrink-0"
+                      title="Pick logo from Google Drive"
+                    >
+                      <HardDrive className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -2395,6 +2463,30 @@ export function EmailCampaignStudio({
                           <Upload className="h-3.5 w-3.5" />
                         )}
                       </Button>
+                      {isGoogleDrivePickerEnabled() && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            void handleDrivePick(selectedBlock.id, (url) =>
+                              updateBlock(selectedBlock.id, (b) =>
+                                b.type === "image"
+                                  ? { ...b, props: { ...b.props, src: url } }
+                                  : b,
+                              ),
+                            )
+                          }
+                          disabled={
+                            !isGoogleDriveConfigured() ||
+                            uploadingTarget === selectedBlock.id
+                          }
+                          className="h-8 px-2.5 shrink-0"
+                          title="Pick image from Google Drive"
+                        >
+                          <HardDrive className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                     </div>
                   </div>
                   <div className="space-y-1.5">

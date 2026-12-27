@@ -10,13 +10,14 @@ import type { Group } from "@/types/group";
 import { AppHref } from "@/routes/constants";
 import { DeleteGroupMutationFn } from "@/api/groups/deleteGroup";
 import { AppLoader } from "@/components/loaders/AppLoader";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 import { FadeUp, Stagger, StaggerItem } from "@oja/motion-design";
 import { motion } from "motion/react";
 
 export default function GroupList() {
   const navigate = useNavigate();
-  const page = 1;
-  const pageSize = 20;
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const queryClient = useQueryClient();
   const { can } = usePermissions();
 
@@ -89,7 +90,8 @@ export default function GroupList() {
       </FadeUp>
 
       {totalGroupCount > 0 ? (
-        <Stagger className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+        <>
+          <Stagger className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
           {groups.map((group) => (
             <StaggerItem key={group.id}>
               <motion.div
@@ -136,6 +138,14 @@ export default function GroupList() {
             </StaggerItem>
           ))}
         </Stagger>
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          total={totalGroupCount}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+        </>
       ) : (
         <FadeUp>
           <Card className="ring-1 ring-black/5 shadow-sm">
