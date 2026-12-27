@@ -376,9 +376,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
         </CardHeader>
         <CardContent>
           {tab === "payments" ? (
-            <FeatureGate feature="paystack_subaccounts">
-              <StorefrontPaymentsForm storefront={storefront} />
-            </FeatureGate>
+            <StorefrontPaymentsForm storefront={storefront} />
           ) : (
             <form onSubmit={handleSubmit} className="space-y-6">
             <Tabs value={tab} onValueChange={setTab}>

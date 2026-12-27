@@ -457,3 +457,94 @@ def send_order_status_email(
         template_row=template_row,
     )
     send_email(to=to, subject=subject, html=html_body, text=plain_text)
+
+
+def render_feature_status_email_html(
+    feature_label: str,
+    is_enabled: bool,
+    recipient_name: Optional[str] = None,
+) -> Tuple[str, str, str]:
+    """Render a branded ọjà platform notice when a feature kill-switch changes."""
+    safe_label = html_lib.escape(feature_label)
+    greeting = (
+        f"Hi {html_lib.escape(recipient_name)},"
+        if recipient_name
+        else "Hi there,"
+    )
+    if is_enabled:
+        badge_bg = "#ECFDF5"
+        badge_fg = "#065F46"
+        badge_text = "RESTORED"
+        subject = f"{feature_label} is back online — ọjà"
+        heading = f"{safe_label} has been re-enabled"
+        body_copy = (
+            f"Good news: <strong>{safe_label}</strong> is now active again across your ọjà "
+            "dashboard and storefronts. No action is required on your part."
+        )
+        plain_body = (
+            f"{greeting}\n\n"
+            f"Good news: {feature_label} is now active again across your oja dashboard and storefronts."
+        )
+    else:
+        badge_bg = "#FEF3C7"
+        badge_fg = "#92400E"
+        badge_text = "TEMPORARILY PAUSED"
+        subject = f"Notice: {feature_label} is temporarily unavailable — ọjà"
+        heading = f"{safe_label} has been temporarily disabled"
+        body_copy = (
+            f"Our platform team has temporarily paused <strong>{safe_label}</strong> for "
+            "maintenance and review. Your existing data remains safe, and we'll send you an "
+            "email as soon as the feature is restored."
+        )
+        plain_body = (
+            f"{greeting}\n\n"
+            f"Our platform team has temporarily paused {feature_label} for maintenance and review. "
+            "Your existing data remains safe, and we'll notify you by email once it is restored."
+        )
+
+    full_html = f"""<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#F4F4F5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#111827;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#FFFFFF;border:1px solid #E4E4E7;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="padding:24px 28px;border-bottom:1px solid #F4F4F5;background:#FAFAFA;">
+              <span style="font-size:18px;font-weight:700;letter-spacing:-0.02em;color:#111827;">ọjà</span>
+              <span style="display:inline-block;margin-left:10px;padding:3px 9px;border-radius:9999px;font-size:11px;font-weight:600;background:{badge_bg};color:{badge_fg};">{badge_text}</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px;">
+              <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;color:#111827;">{heading}</h1>
+              <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#3F3F46;">{greeting}</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#3F3F46;">{body_copy}</p>
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#71717A;">
+                If you have questions, reach out anytime via Platform Support in your ọjà dashboard.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+    return subject, full_html, plain_body
+
+
+def send_feature_status_email(
+    to: str,
+    feature_label: str,
+    is_enabled: bool,
+    recipient_name: Optional[str] = None,
+) -> None:
+    """Email a tenant owner when a platform-wide feature kill-switch is toggled."""
+    subject, html_body, plain_text = render_feature_status_email_html(
+        feature_label=feature_label,
+        is_enabled=is_enabled,
+        recipient_name=recipient_name,
+    )
+    send_email(to=to, subject=subject, html=html_body, text=plain_text)

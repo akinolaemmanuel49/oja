@@ -6,7 +6,11 @@ from src.admin.auth import (
     hash_admin_password,
     verify_admin_password,
 )
-from src.core.email import render_transactional_email_html
+from src.core.email import (
+    render_feature_status_email_html,
+    render_transactional_email_html,
+)
+from src.payments.fees import calculate_paystack_fee_ngn
 from src.subscriptions.entitlements import resolve_entitlements
 
 
@@ -92,6 +96,50 @@ class PlatformAdminAndEmailsTests(unittest.TestCase):
         self.assertIsNotNone(claims)
         self.assertEqual(claims["admin_id"], "00000000-0000-0000-0000-000000000001")
         self.assertIsNone(_verify_token(token + "tampered"))
+
+    def test_paystack_subaccounts_unlocked_on_free_plan(self) -> None:
+        free_entitlements = resolve_entitlements("free")
+        self.assertTrue(free_entitlements["paystack_subaccounts"])
+        self.assertFalse(free_entitlements["custom_domains"])
+
+    def test_feature_status_email_html_disabled_and_restored(self) -> None:
+        subj_off, html_off, plain_off = render_feature_status_email_html(
+            "Coupon Codes", False, recipient_name="Jane"
+        )
+        self.assertIn("temporarily unavailable", subj_off)
+        self.assertIn("TEMPORARILY PAUSED", html_off)
+        self.assertIn("Coupon Codes", plain_off)
+        self.assertIn("Hi Jane,", plain_off)
+
+        subj_on, html_on, plain_on = render_feature_status_email_html(
+            "Coupon Codes", True
+        )
+        self.assertIn("back online", subj_on)
+        self.assertIn("RESTORED", html_on)
+        self.assertIn("Coupon Codes", plain_on)
+
+    def test_paystack_fee_calculation_ngn(self) -> None:
+        zero = calculate_paystack_fee_ngn(0)
+        self.assertEqual(zero["processing_fee"], 0.0)
+        self.assertEqual(zero["total"], 0.0)
+
+        # Under NGN 2,500: NGN 100 flat fee is waived (only 1.5%)
+        small = calculate_paystack_fee_ngn(1000)
+        self.assertEqual(small["net_amount"], 1000.0)
+        self.assertGreater(small["processing_fee"], 0.0)
+        self.assertLess(small["processing_fee"], 100.0)
+        self.assertEqual(small["total"], round(1000.0 + small["processing_fee"], 2))
+
+        # Mid-range: includes 1.5% + NGN 100 flat fee
+        mid = calculate_paystack_fee_ngn(10000)
+        self.assertEqual(mid["net_amount"], 10000.0)
+        self.assertGreater(mid["processing_fee"], 200.0)
+        self.assertEqual(mid["total"], round(10000.0 + mid["processing_fee"], 2))
+
+        # High value: fee capped at NGN 2,000
+        high = calculate_paystack_fee_ngn(200000)
+        self.assertEqual(high["processing_fee"], 2000.0)
+        self.assertEqual(high["total"], 202000.0)
 
 
 if __name__ == "__main__":

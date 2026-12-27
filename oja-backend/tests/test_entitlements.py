@@ -11,8 +11,11 @@ from src.subscriptions.entitlements import (
 class PlanEntitlementsTests(unittest.TestCase):
     def test_free_plan_blocks_paid_features(self) -> None:
         ent = resolve_entitlements("free")
-        for code in FEATURE_REGISTRY:
-            self.assertFalse(ent[code], f"{code} should be disabled on free plan")
+        for code, defn in FEATURE_REGISTRY.items():
+            if defn.min_plan == "free":
+                self.assertTrue(ent[code], f"{code} should be enabled on free plan")
+            else:
+                self.assertFalse(ent[code], f"{code} should be disabled on free plan")
 
     def test_growth_plan_unlocks_growth_features_only(self) -> None:
         ent = resolve_entitlements("growth")
@@ -22,7 +25,7 @@ class PlanEntitlementsTests(unittest.TestCase):
         self.assertTrue(ent["commerce_analytics"])
         self.assertTrue(ent["mailing_list"])
         self.assertTrue(ent["custom_pages"])
-        self.assertFalse(ent["paystack_subaccounts"])
+        self.assertTrue(ent["paystack_subaccounts"])
         self.assertFalse(ent["custom_domains"])
 
     def test_enterprise_plan_unlocks_all_features(self) -> None:
@@ -32,8 +35,11 @@ class PlanEntitlementsTests(unittest.TestCase):
 
     def test_lapsed_subscription_falls_back_to_free(self) -> None:
         ent = resolve_entitlements("enterprise", status="past_due")
-        for code in FEATURE_REGISTRY:
-            self.assertFalse(ent[code])
+        for code, defn in FEATURE_REGISTRY.items():
+            if defn.min_plan == "free":
+                self.assertTrue(ent[code])
+            else:
+                self.assertFalse(ent[code])
 
     def test_per_tenant_overrides_take_precedence(self) -> None:
         ent = resolve_entitlements(
