@@ -30,10 +30,19 @@ function ProductRecommendations({
     retry: false,
   });
 
-  if (data.length === 0) return null;
+  const visibleItems =
+    data.length >= 6
+      ? data.slice(0, 6)
+      : data.length >= 4
+        ? data.slice(0, 4)
+        : data.length >= 2
+          ? data.slice(0, 2)
+          : data;
+
+  if (visibleItems.length === 0) return null;
 
   return (
-    <section className="mx-auto max-w-6xl px-4 py-12">
+    <section className="mx-auto w-full max-w-6xl px-4 py-12">
       <div className="mb-5 flex items-center gap-2">
         <Sparkles className="h-5 w-5 text-emerald-600" />
         <h2 className="text-xl font-semibold text-gray-900">
@@ -41,12 +50,14 @@ function ProductRecommendations({
         </h2>
       </div>
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
-        {data.map((item) => (
+        {visibleItems.map((item, idx) => (
           <button
             key={item.product_id}
             type="button"
             onClick={() => navigate(getProductPath(item.product_id))}
-            className="group rounded-lg border border-gray-200 bg-white p-2 text-left transition-shadow hover:shadow-md"
+            className={`group rounded-lg border border-gray-200 bg-white p-2 text-left transition-shadow hover:shadow-md ${
+              idx >= 4 ? "hidden md:block" : ""
+            }`}
           >
             <div className="aspect-square overflow-hidden rounded bg-gray-100">
               {item.main_image_url ? (
@@ -223,13 +234,15 @@ export default function StorefrontProductDetail({
           page={page}
           storefrontProducts={products}
           currentProduct={currentProduct!}
+          afterContent={
+            currentProduct ? (
+              <ProductRecommendations
+                storefrontId={storefront.id}
+                productId={currentProduct.product_id}
+              />
+            ) : undefined
+          }
         />
-        {currentProduct && (
-          <ProductRecommendations
-            storefrontId={storefront.id}
-            productId={currentProduct.product_id}
-          />
-        )}
       </StorefrontProvider>
     </>
   );

@@ -84,6 +84,7 @@ export interface CheckoutResult {
 
 export interface ShopContextValue {
   storefrontId: string | null;
+  promotionsEnabled: { coupons: boolean; referrals: boolean };
   deviceId: string;
   cart: CartOut | null;
   cartLoading: boolean;

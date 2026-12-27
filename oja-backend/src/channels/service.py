@@ -380,9 +380,30 @@ async def upsert_channel_config_service(
     return _enrich_channel_row(row)
 
 
+async def _tenant_has_mailing_feature(db: AsyncSession, tenant_id: str) -> bool:
+    try:
+        from src.subscriptions.service import get_tenant_subscription_service
+
+        sub = await get_tenant_subscription_service(db, str(tenant_id))
+        return bool(sub.entitlements.get("mailing_list", False))
+    except Exception:
+        return True
+
+
 async def list_public_storefront_channels_service(
     db: AsyncSession, storefront_id: str
 ) -> List[Dict[str, Any]]:
+    sf = (
+        await db.execute(
+            text(
+                "SELECT tenant_id FROM storefronts WHERE id = CAST(:id AS uuid) AND status = 'active' AND deleted_at IS NULL LIMIT 1"
+            ),
+            {"id": storefront_id},
+        )
+    ).mappings().first()
+    if sf and not await _tenant_has_mailing_feature(db, str(sf["tenant_id"])):
+        return []
+
     rows = (
         await db.execute(LIST_PUBLIC_CHANNELS, {"storefront_id": storefront_id})
     ).mappings().all()
@@ -403,6 +424,29 @@ async def list_public_storefront_channels_service(
 async def list_campaigns_service(
     db: AsyncSession, tenant_id: str, storefront_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
+    if not await _tenant_has_mailing_feature(db, tenant_id):
+        await db.execute(
+            text(
+                """
+                UPDATE channel_campaigns
+                SET status = 'failed',
+                    dispatch_results = CAST(:res AS jsonb),
+                    updated_at = NOW()
+                WHERE tenant_id = CAST(:tenant_id AS uuid)
+                  AND status = 'scheduled'
+                """
+            ),
+            {
+                "tenant_id": tenant_id,
+                "res": json.dumps(
+                    {
+                        "error": "Scheduled campaign failed: Channels & Campaigns is not available on your current plan."
+                    }
+                ),
+            },
+        )
+        await db.commit()
+
     rows = (
         await db.execute(
             LIST_CAMPAIGNS,
@@ -475,6 +519,36 @@ async def dispatch_campaign_service(
     ).mappings().first()
     if not row:
         raise ValueError("Campaign not found")
+
+    if not await _tenant_has_mailing_feature(db, tenant_id):
+        failed_row = (
+            await db.execute(
+                text(
+                    """
+                    UPDATE channel_campaigns
+                    SET status = 'failed',
+                        dispatch_results = CAST(:res AS jsonb),
+                        updated_at = NOW()
+                    WHERE id = CAST(:id AS uuid) AND tenant_id = CAST(:tenant_id AS uuid)
+                    RETURNING id, tenant_id, storefront_id, title, subject, body, html_body,
+                              design_json, media_url, cta_label, cta_url, recipient_emails,
+                              channels, status, recipients_count, dispatch_results,
+                              scheduled_at, sent_at, created_at, updated_at
+                    """
+                ),
+                {
+                    "id": campaign_id,
+                    "tenant_id": tenant_id,
+                    "res": json.dumps(
+                        {
+                            "error": "Campaign failed: Channels & Campaigns is not available on your current plan."
+                        }
+                    ),
+                },
+            )
+        ).mappings().first()
+        await db.commit()
+        return _enrich_campaign_row(failed_row)
 
     enriched = _enrich_campaign_row(row)
     recipients_count = 0

@@ -27,6 +27,9 @@ export interface AdminFeatureFlag {
   min_plan: string;
   category: string;
   is_globally_enabled: boolean;
+  is_beta: boolean;
+  beta_plan_code?: string | null;
+  beta_tenant_ids: string[];
 }
 
 export interface AdminPlan {
@@ -41,6 +44,7 @@ export interface AdminPlan {
   max_team_members: number;
   platform_fee_bps: number;
   features: string[];
+  entitlement_codes: string[];
   is_active: boolean;
 }
 
@@ -163,11 +167,16 @@ export async function fetchAdminFeatures(): Promise<AdminFeatureFlag[]> {
 
 export async function updateAdminFeature(
   featureCode: string,
-  isGloballyEnabled: boolean,
+  payload: {
+    is_globally_enabled?: boolean;
+    is_beta?: boolean;
+    beta_plan_code?: "free" | "growth" | "enterprise" | null;
+    beta_tenant_ids?: string[];
+  },
 ): Promise<AdminFeatureFlag> {
   const { data } = await adminClient.put<AdminFeatureFlag>(
     `/admin/features/${featureCode}`,
-    { is_globally_enabled: isGloballyEnabled },
+    payload,
   );
   return data;
 }

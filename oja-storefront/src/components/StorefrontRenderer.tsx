@@ -19,6 +19,7 @@ interface StorefrontRendererProps {
   currentProduct?: StorefrontProduct;
   forcedBreakpoint?: Breakpoint;
   productSelector?: ReactNode;
+  afterContent?: ReactNode;
 }
 
 export function StorefrontRenderer({
@@ -28,6 +29,7 @@ export function StorefrontRenderer({
   currentProduct,
   forcedBreakpoint,
   productSelector,
+  afterContent,
 }: StorefrontRendererProps) {
   const navigate = useNavigate();
   const { mode, storefrontId, getProductPath } = useStorefront();
@@ -118,6 +120,7 @@ export function StorefrontRenderer({
       currentProduct={currentProduct}
       forcedBreakpoint={forcedBreakpoint}
       productSelector={productSelector}
+      afterContent={afterContent}
     />
   );
 }

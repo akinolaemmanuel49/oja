@@ -99,10 +99,18 @@ async def admin_update_feature(
 ):
     try:
         return await set_admin_feature_flag_service(
-            db, feature_code, data.is_globally_enabled, str(admin["id"])
+            db,
+            feature_code,
+            str(admin["id"]),
+            is_enabled=data.is_globally_enabled,
+            is_beta=data.is_beta,
+            beta_plan_code=data.beta_plan_code,
+            beta_tenant_ids=data.beta_tenant_ids,
         )
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+        msg = str(e)
+        status_code = 404 if "Unknown feature" in msg else 400
+        raise HTTPException(status_code=status_code, detail=msg) from e
 
 
 @admin_router.get("/plans", response_model=List[AdminPlanOut])

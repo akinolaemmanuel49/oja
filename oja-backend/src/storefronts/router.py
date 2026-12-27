@@ -4,9 +4,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import settings
 from src.core.dependencies import get_db, require_permission
 from src.core.responses import PaginatedResponse
+from src.storefronts.checklist import evaluate_and_reconcile_storefront_checklist
 from src.storefronts.schemas import (
     DesignConfigResponse,
     SaveDesignRequest,
+    StorefrontChecklistOut,
     StorefrontCreate,
     StorefrontOut,
     StorefrontUpdate,
@@ -164,6 +166,31 @@ async def get_storefront_design(
     design_config = await get_design_config_service(db, storefront_id, tenant_id)
 
     return {"design_config": design_config}
+
+
+@storefront_router.get(
+    "/{storefront_id}/checklist", response_model=StorefrontChecklistOut
+)
+async def get_storefront_checklist(
+    storefront_id: str,
+    verify_paystack: bool = Query(True),
+    current_user: dict = Depends(require_permission("storefronts:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Evaluate a storefront's Go-Live checklist and reconcile active store rules."""
+    tenant_id = current_user.get("tenant_id")
+    if not tenant_id:
+        raise HTTPException(403, "No tenant associated with user")
+
+    sf = await get_storefront_service(db, storefront_id, tenant_id)
+    if not sf:
+        raise HTTPException(status_code=404, detail="Storefront not found")
+    try:
+        return await evaluate_and_reconcile_storefront_checklist(
+            db, storefront_id, verify_paystack=verify_paystack, notify=True
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 storefront_public_router = APIRouter(

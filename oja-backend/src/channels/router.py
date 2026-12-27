@@ -41,7 +41,6 @@ def _tenant(current_user: dict) -> str:
 @channels_router.get(
     "/configs",
     response_model=List[ChannelConfigOut],
-    dependencies=[Depends(require_feature("mailing_list"))],
 )
 async def list_channel_configs(
     storefront_id: Optional[str] = Query(None),
@@ -83,7 +82,6 @@ async def list_public_channels(
 @channels_router.get(
     "/campaigns",
     response_model=List[CampaignOut],
-    dependencies=[Depends(require_feature("mailing_list"))],
 )
 async def list_campaigns(
     storefront_id: Optional[str] = Query(None),
@@ -130,7 +128,6 @@ async def dispatch_campaign(
 @channels_router.get(
     "/email-template",
     response_model=Optional[EmailTemplateOut],
-    dependencies=[Depends(require_feature("mailing_list"))],
 )
 async def get_email_template(
     storefront_id: Optional[str] = Query(None),
@@ -161,7 +158,6 @@ async def upsert_email_template(
 @channels_router.post(
     "/email-template/preview-transactional",
     response_model=TransactionalPreviewOut,
-    dependencies=[Depends(require_feature("mailing_list"))],
 )
 async def preview_transactional_email(
     data: TransactionalPreviewIn,

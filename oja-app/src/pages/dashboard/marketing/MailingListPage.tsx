@@ -46,7 +46,7 @@ export default function MailingListPage() {
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
     queryFn: fetchStorefronts,
-    enabled: canUseMailing && !lockedStoreId,
+    enabled: !lockedStoreId,
   });
 
   const subscribersQuery = useQuery({
@@ -55,7 +55,6 @@ export default function MailingListPage() {
       fetchMailingSubscribers({
         storefrontId: selectedStore === "all" ? undefined : selectedStore,
       }),
-    enabled: canUseMailing,
   });
 
   const storefronts = storefrontsData?.data ?? [];
@@ -119,7 +118,11 @@ export default function MailingListPage() {
         )}
       </div>
 
-      <FeatureGate feature="mailing_list">
+      {!canUseMailing && (
+        <FeatureGate feature="mailing_list" mode="inline">
+          <></>
+        </FeatureGate>
+      )}
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardContent className="flex items-center gap-3 py-5">
@@ -248,7 +251,6 @@ export default function MailingListPage() {
           )}
         </CardContent>
       </Card>
-      </FeatureGate>
     </div>
   );
 }
