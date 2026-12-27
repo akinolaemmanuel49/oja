@@ -1,12 +1,16 @@
 """Platform Admin service: overview, global feature flags, plans, tenants, storefronts, cross-store orders, and platform support."""
 
 import json
+import logging
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.email import send_feature_status_email
 from src.subscriptions.entitlements import FEATURE_REGISTRY, list_feature_catalog
+
+logger = logging.getLogger("oja.admin")
 
 
 async def get_admin_overview_service(db: AsyncSession) -> Dict[str, Any]:
@@ -63,6 +67,42 @@ async def set_admin_feature_flag_service(
     )
     await db.commit()
     defn = FEATURE_REGISTRY[feature_code]  # type: ignore[index]
+
+    notified_count = 0
+    try:
+        recipients = (
+            await db.execute(
+                text(
+                    """
+                    SELECT DISTINCT u.email, u.first_name
+                    FROM users u
+                    WHERE u.is_active = TRUE
+                      AND u.deleted_at IS NULL
+                      AND u.is_root = TRUE
+                      AND u.email IS NOT NULL
+                      AND u.email != ''
+                    """
+                )
+            )
+        ).mappings().all()
+        for row in recipients:
+            try:
+                send_feature_status_email(
+                    to=str(row["email"]),
+                    feature_label=defn.label,
+                    is_enabled=is_enabled,
+                    recipient_name=row.get("first_name"),
+                )
+                notified_count += 1
+            except Exception as exc:
+                logger.warning(
+                    "Failed to send feature status email to %s: %s",
+                    row.get("email"),
+                    exc,
+                )
+    except Exception as exc:
+        logger.warning("Failed to load tenant owners for feature notice: %s", exc)
+
     return {
         "code": defn.code,
         "label": defn.label,
@@ -70,6 +110,7 @@ async def set_admin_feature_flag_service(
         "min_plan": defn.min_plan,
         "category": defn.category,
         "is_globally_enabled": is_enabled,
+        "notified_count": notified_count,
     }
 
 

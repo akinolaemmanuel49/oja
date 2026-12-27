@@ -53,7 +53,7 @@ const FEATURE_FALLBACKS: Record<
   paystack_subaccounts: {
     label: "Dedicated Paystack Subaccounts",
     description: "Configure dedicated settlement subaccounts per storefront.",
-    minPlan: "Enterprise",
+    minPlan: "Free",
   },
   custom_domains: {
     label: "Custom Domains",
@@ -74,7 +74,8 @@ export function FeatureGate({
   children: ReactNode;
 }) {
   const navigate = useNavigate();
-  const { hasFeature, getFeatureMeta, planName, isLoading } = useEntitlements();
+  const { hasFeature, isGloballyDisabled, getFeatureMeta, planName, isLoading } =
+    useEntitlements();
 
   if (isLoading) {
     return null;
@@ -95,6 +96,55 @@ export function FeatureGate({
   const minPlan = meta?.min_plan
     ? meta.min_plan.charAt(0).toUpperCase() + meta.min_plan.slice(1)
     : info.minPlan;
+
+  if (isGloballyDisabled(feature)) {
+    if (mode === "inline") {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <span>
+              <strong>{label}</strong> is temporarily unavailable — disabled by the
+              platform administrator. We&apos;ll notify you by email when it returns.
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <Card className="border-amber-200 bg-amber-50/50">
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-white">
+                <AlertTriangle className="h-4 w-4" />
+              </span>
+              <div>
+                <CardTitle className="text-base">{label}</CardTitle>
+                <CardDescription className="text-xs text-amber-900/80">
+                  Disabled by Platform Administrator
+                </CardDescription>
+              </div>
+            </div>
+            <Badge
+              variant="outline"
+              className="border-amber-300 bg-amber-100 text-amber-900 text-xs"
+            >
+              Temporarily Disabled
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <p className="text-sm text-amber-950/80">
+            This feature has been temporarily paused platform-wide for maintenance
+            or review. Your existing data is safe, and you&apos;ll receive an email
+            notification as soon as it is restored.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (mode === "inline") {
     return (

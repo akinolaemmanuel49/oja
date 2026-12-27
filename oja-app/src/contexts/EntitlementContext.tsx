@@ -27,6 +27,12 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
     [subscription],
   );
 
+  const isGloballyDisabled = useCallback(
+    (feature: FeatureCode): boolean =>
+      Boolean(subscription?.globally_disabled_features?.includes(feature)),
+    [subscription],
+  );
+
   const getFeatureMeta = useCallback(
     (feature: FeatureCode) =>
       subscription?.feature_catalog?.find((f) => f.code === feature),
@@ -54,11 +60,20 @@ export function EntitlementProvider({ children }: { children: ReactNode }) {
       planName: subscription?.plan_name ?? "Starter",
       isLoading,
       hasFeature,
+      isGloballyDisabled,
       getFeatureMeta,
       getQuota,
       isQuotaExceeded,
     }),
-    [subscription, isLoading, hasFeature, getFeatureMeta, getQuota, isQuotaExceeded],
+    [
+      subscription,
+      isLoading,
+      hasFeature,
+      isGloballyDisabled,
+      getFeatureMeta,
+      getQuota,
+      isQuotaExceeded,
+    ],
   );
 
   return (

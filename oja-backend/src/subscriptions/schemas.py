@@ -55,6 +55,7 @@ class TenantSubscriptionOut(BaseModel):
     cancel_at_period_end: bool = False
     platform_fee_bps: int
     entitlements: Dict[str, bool] = Field(default_factory=dict)
+    globally_disabled_features: List[str] = Field(default_factory=list)
     feature_catalog: List[FeatureMetaOut] = Field(default_factory=list)
     plan: PlanOut
     usage: TenantUsageOut
