@@ -12,6 +12,7 @@ from src.customers.dependencies import get_customer_or_none, get_device_id
 from src.orders.schemas import (
     CheckoutGuest,
     CheckoutResult,
+    FeeEstimateOut,
     OrderItemOut,
     OrderOut,
     OrderStatusUpdate,
@@ -19,6 +20,7 @@ from src.orders.schemas import (
     PaymentVerifyOut,
     StorefrontOrderOut,
 )
+from src.payments.fees import calculate_paystack_fee_ngn
 from src.orders.service import (
     checkout_service,
     get_storefront_order_detail_service,
@@ -31,6 +33,14 @@ from src.orders.service import (
 from src.storefronts.service import storefront_exists_service
 
 order_router = APIRouter(prefix="/orders", tags=["Orders"])
+
+
+@order_router.get("/fee-estimate", response_model=FeeEstimateOut)
+async def get_fee_estimate(
+    amount: float = Query(..., ge=0, description="Net order subtotal in NGN"),
+):
+    """Return the exact Paystack NGN processing fee and total charged at checkout."""
+    return FeeEstimateOut(**calculate_paystack_fee_ngn(amount))
 
 
 def _build_order_out(row: dict) -> OrderOut:
