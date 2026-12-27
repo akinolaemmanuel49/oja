@@ -17,6 +17,12 @@ class TicketCreateIn(BaseModel):
     message: str = Field(..., min_length=2, max_length=4000)
 
 
+class PlatformTicketCreateIn(BaseModel):
+    category: TicketCategory = "general"
+    subject: str = Field(..., min_length=2, max_length=255)
+    message: str = Field(..., min_length=2, max_length=4000)
+
+
 class TicketMessageIn(BaseModel):
     body: str = Field(..., min_length=1, max_length=4000)
     customer_email: Optional[EmailStr] = None
