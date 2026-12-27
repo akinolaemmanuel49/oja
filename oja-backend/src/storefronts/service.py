@@ -195,6 +195,39 @@ async def get_storefront_service(
     raise ValueError("Storefront not found")
 
 
+def apply_plan_entitlements_to_public_storefront(
+    data_dict: Dict[str, Any], entitlements: Dict[str, bool]
+) -> Dict[str, Any]:
+    """Strip paid-tier runtime advantages on public storefront resolution when downgraded."""
+    out = dict(data_dict)
+    out["promotions_coupons_enabled"] = bool(
+        entitlements.get("promotions_coupons", False)
+    )
+    out["promotions_referrals_enabled"] = bool(
+        entitlements.get("promotions_referrals", False)
+    )
+    if not entitlements.get("custom_seo", False):
+        out["meta_title"] = None
+        out["meta_description"] = None
+        out["og_image"] = None
+        out["favicon"] = None
+    if not entitlements.get("custom_domains", False):
+        out["domain"] = None
+    if not entitlements.get("custom_pages", False):
+        design = out.get("design_config")
+        if isinstance(design, dict) and isinstance(design.get("pages"), list):
+            kept_pages: List[Any] = []
+            custom_seen = 0
+            for p in design["pages"]:
+                if isinstance(p, dict) and p.get("kind") == "custom":
+                    if custom_seen >= 1:
+                        continue
+                    custom_seen += 1
+                kept_pages.append(p)
+            out["design_config"] = {**design, "pages": kept_pages}
+    return out
+
+
 async def get_resolve_slug_and_get_storefront_service(
     db: AsyncSession, storefront_slug: str
 ) -> StorefrontOut:
@@ -232,7 +265,17 @@ async def get_resolve_slug_and_get_storefront_service(
                     row = refreshed.mappings().first() or row
             except Exception:
                 pass
-        return StorefrontOut(**dict(row))
+        data_dict = dict(row)
+        try:
+            from src.subscriptions.service import get_tenant_subscription_service
+
+            sub = await get_tenant_subscription_service(db, str(row["tenant_id"]))
+            data_dict = apply_plan_entitlements_to_public_storefront(
+                data_dict, sub.entitlements
+            )
+        except Exception:
+            pass
+        return StorefrontOut(**data_dict)
     raise ValueError("Storefront not found")
 
 
