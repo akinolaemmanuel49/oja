@@ -22,4 +22,52 @@ export default defineConfig({
       "@oja/data": path.resolve(__dirname, "../packages/data/src"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (
+            id.includes("/react/") ||
+            id.includes("/react-dom/") ||
+            id.includes("/react-router") ||
+            id.includes("/scheduler/")
+          ) {
+            return "vendor-react";
+          }
+          if (
+            id.includes("/framer-motion/") ||
+            id.includes("/motion/") ||
+            id.includes("/motion-dom/") ||
+            id.includes("/motion-utils/")
+          ) {
+            return "vendor-motion";
+          }
+          if (
+            id.includes("/@radix-ui/") ||
+            id.includes("/lucide-react/") ||
+            id.includes("/sonner/") ||
+            id.includes("/cmdk/") ||
+            id.includes("/class-variance-authority/") ||
+            id.includes("/clsx/") ||
+            id.includes("/tailwind-merge/")
+          ) {
+            return "vendor-ui";
+          }
+          if (
+            id.includes("/@tanstack/") ||
+            id.includes("/axios/") ||
+            id.includes("/zod/") ||
+            id.includes("/react-hook-form/") ||
+            id.includes("/@hookform/")
+          ) {
+            return "vendor-data";
+          }
+          if (id.includes("/recharts/") || id.includes("/d3-")) {
+            return "vendor-charts";
+          }
+        },
+      },
+    },
+  },
 });
