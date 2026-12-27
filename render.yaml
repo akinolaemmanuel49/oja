@@ -33,7 +33,11 @@ services:
       - key: RESEND_API_KEY
         sync: false
       - key: RESEND_FROM
-        value: Oja <onboarding@resend.dev>
+        sync: false
+      - key: PLATFORM_ADMIN_EMAIL
+        sync: false
+      - key: PLATFORM_ADMIN_PASSWORD
+        sync: false
       - key: PAYSTACK_SECRET_KEY
         sync: false
       - key: PAYSTACK_PUBLIC_KEY
@@ -63,6 +67,12 @@ services:
         sync: false
       - key: VITE_STOREFRONT_ROUTING_MODE
         value: path
+      - key: VITE_ENABLE_GOOGLE_DRIVE_PICKER
+        sync: false
+      - key: VITE_GOOGLE_DRIVE_CLIENT_ID
+        sync: false
+      - key: VITE_GOOGLE_API_KEY
+        sync: false
 
   - type: web
     name: oja-storefront
