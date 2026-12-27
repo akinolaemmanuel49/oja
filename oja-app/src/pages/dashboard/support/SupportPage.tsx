@@ -7,6 +7,8 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  Input,
+  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -15,16 +17,22 @@ import {
   Textarea,
   toast,
 } from "@oja/ui";
-import { LifeBuoy, RefreshCw, Send } from "lucide-react";
+import { LifeBuoy, Plus, RefreshCw, Send } from "lucide-react";
 import { fetchStorefronts } from "@/api/storefronts/fetchStorefronts";
 import {
+  createPlatformTicket,
   fetchManageTicketDetail,
   fetchManageTickets,
+  fetchPlatformTicketDetail,
+  fetchPlatformTickets,
+  replyPlatformTicket,
   replyToTicket,
   updateTicketStatus,
+  type TicketCategory,
   type TicketStatus,
 } from "@/api/support/support";
 import { AppLoader } from "@/components/loaders/AppLoader";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 
 const STATUS_BADGES: Record<
   TicketStatus,
@@ -46,10 +54,17 @@ function formatTime(value?: string | null) {
 
 export default function SupportPage() {
   const queryClient = useQueryClient();
+  const [scope, setScope] = useState<"storefront" | "platform">("storefront");
   const [storefrontFilter, setStorefrontFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [showNewPlatformForm, setShowNewPlatformForm] = useState(false);
+  const [newCategory, setNewCategory] = useState<TicketCategory>("general");
+  const [newSubject, setNewSubject] = useState("");
+  const [newMessage, setNewMessage] = useState("");
 
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
@@ -58,37 +73,67 @@ export default function SupportPage() {
   const storefronts = storefrontsData?.data ?? [];
 
   const ticketsQuery = useQuery({
-    queryKey: ["manage-support-tickets", storefrontFilter, statusFilter],
+    queryKey: ["manage-support-tickets", scope, storefrontFilter, statusFilter],
     queryFn: () =>
-      fetchManageTickets({
-        storefrontId: storefrontFilter,
-        status: statusFilter,
-      }),
+      scope === "platform"
+        ? fetchPlatformTickets({ status: statusFilter })
+        : fetchManageTickets({
+            storefrontId: storefrontFilter,
+            status: statusFilter,
+          }),
   });
 
   const tickets = useMemo(
     () => ticketsQuery.data?.items ?? [],
     [ticketsQuery.data],
   );
-  const activeTicketId = selectedId ?? tickets[0]?.id ?? null;
+  const safePage = Math.min(page, Math.max(1, Math.ceil(tickets.length / pageSize)));
+  const pagedTickets = useMemo(
+    () => tickets.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [tickets, safePage, pageSize],
+  );
+  const activeTicketId = selectedId ?? pagedTickets[0]?.id ?? null;
 
   const detailQuery = useQuery({
-    queryKey: ["manage-support-ticket", activeTicketId],
-    queryFn: () => fetchManageTicketDetail(activeTicketId!),
+    queryKey: ["manage-support-ticket", scope, activeTicketId],
+    queryFn: () =>
+      scope === "platform"
+        ? fetchPlatformTicketDetail(activeTicketId!)
+        : fetchManageTicketDetail(activeTicketId!),
     enabled: Boolean(activeTicketId),
   });
 
   const replyMutation = useMutation({
     mutationFn: ({ id, body }: { id: string; body: string }) =>
-      replyToTicket(id, body),
+      scope === "platform"
+        ? replyPlatformTicket(id, body)
+        : replyToTicket(id, body),
     onSuccess: () => {
       setReplyBody("");
-      queryClient.invalidateQueries({ queryKey: ["manage-support-ticket", activeTicketId] });
+      queryClient.invalidateQueries({ queryKey: ["manage-support-ticket", scope, activeTicketId] });
       queryClient.invalidateQueries({ queryKey: ["manage-support-tickets"] });
-      toast.success("Reply sent to customer");
+      toast.success(
+        scope === "platform" ? "Reply sent to ọjà support" : "Reply sent to customer",
+      );
     },
     onError: (err) =>
       toast.error("Could not send reply", {
+        description: err instanceof Error ? err.message : "Please try again.",
+      }),
+  });
+
+  const createPlatformMutation = useMutation({
+    mutationFn: createPlatformTicket,
+    onSuccess: (created) => {
+      setShowNewPlatformForm(false);
+      setNewSubject("");
+      setNewMessage("");
+      setSelectedId(created.id);
+      queryClient.invalidateQueries({ queryKey: ["manage-support-tickets"] });
+      toast.success("Support ticket opened with ọjà team");
+    },
+    onError: (err) =>
+      toast.error("Could not create ticket", {
         description: err instanceof Error ? err.message : "Please try again.",
       }),
   });
@@ -116,24 +161,72 @@ export default function SupportPage() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Support Inbox</h1>
           <p className="mt-1 text-gray-600">
-            Respond to customer questions and order inquiries from your storefronts.
+            {scope === "platform"
+              ? "Contact the ọjà platform team for billing, settlement, or account help."
+              : "Respond to customer questions and order inquiries from your storefronts."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={storefrontFilter} onValueChange={setStorefrontFilter}>
-            <SelectTrigger className="w-44 bg-white">
-              <SelectValue placeholder="All storefronts" />
-            </SelectTrigger>
-            <SelectContent className="bg-white">
-              <SelectItem value="all">All storefronts</SelectItem>
-              {storefronts.map((sf) => (
-                <SelectItem key={sf.id} value={sf.id}>
-                  {sf.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="flex rounded-lg border bg-muted/40 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setScope("storefront");
+                setSelectedId(null);
+                setPage(1);
+                setShowNewPlatformForm(false);
+              }}
+              className={`rounded-md px-3 py-1.5 font-medium ${
+                scope === "storefront"
+                  ? "bg-white shadow-sm text-zinc-900"
+                  : "text-zinc-600"
+              }`}
+            >
+              Shopper Tickets
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setScope("platform");
+                setSelectedId(null);
+                setPage(1);
+              }}
+              className={`rounded-md px-3 py-1.5 font-medium ${
+                scope === "platform"
+                  ? "bg-white shadow-sm text-zinc-900"
+                  : "text-zinc-600"
+              }`}
+            >
+              Platform Support
+            </button>
+          </div>
+
+          {scope === "platform" && (
+            <Button
+              size="sm"
+              onClick={() => setShowNewPlatformForm((v) => !v)}
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              New Ticket
+            </Button>
+          )}
+
+          {scope === "storefront" && (
+            <Select value={storefrontFilter} onValueChange={setStorefrontFilter}>
+              <SelectTrigger className="w-44 bg-white">
+                <SelectValue placeholder="All storefronts" />
+              </SelectTrigger>
+              <SelectContent className="bg-white">
+                <SelectItem value="all">All storefronts</SelectItem>
+                {storefronts.map((sf) => (
+                  <SelectItem key={sf.id} value={sf.id}>
+                    {sf.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
 
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-40 bg-white">
@@ -165,6 +258,80 @@ export default function SupportPage() {
         </div>
       </div>
 
+      {scope === "platform" && showNewPlatformForm && (
+        <Card className="border-blue-200 bg-blue-50/30">
+          <CardHeader>
+            <CardTitle className="text-base">Open a Platform Support Ticket</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Category</Label>
+                <Select
+                  value={newCategory}
+                  onValueChange={(v) => setNewCategory(v as TicketCategory)}
+                >
+                  <SelectTrigger className="bg-white h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white">
+                    <SelectItem value="general">General</SelectItem>
+                    <SelectItem value="payment">Billing / Settlement</SelectItem>
+                    <SelectItem value="order">Order Issue</SelectItem>
+                    <SelectItem value="product">Catalog / Storefront</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <Label className="text-xs">Subject</Label>
+                <Input
+                  value={newSubject}
+                  onChange={(e) => setNewSubject(e.target.value)}
+                  placeholder="Briefly describe your request..."
+                  className="bg-white h-9"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Message</Label>
+              <Textarea
+                rows={3}
+                value={newMessage}
+                onChange={(e) => setNewMessage(e.target.value)}
+                placeholder="Share details so our team can assist quickly..."
+                className="bg-white"
+              />
+            </div>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                disabled={
+                  !newSubject.trim() ||
+                  !newMessage.trim() ||
+                  createPlatformMutation.isPending
+                }
+                onClick={() =>
+                  createPlatformMutation.mutate({
+                    category: newCategory,
+                    subject: newSubject.trim(),
+                    message: newMessage.trim(),
+                  })
+                }
+              >
+                {createPlatformMutation.isPending ? "Submitting..." : "Submit Ticket"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setShowNewPlatformForm(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {ticketsQuery.isLoading ? (
         <div className="flex h-64 items-center justify-center">
           <AppLoader />
@@ -189,7 +356,7 @@ export default function SupportPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="divide-y p-0">
-              {tickets.map((t) => {
+              {pagedTickets.map((t) => {
                 const active = t.id === activeTicketId;
                 const badge = STATUS_BADGES[t.status] ?? {
                   label: t.status,
@@ -225,6 +392,15 @@ export default function SupportPage() {
                   </button>
                 );
               })}
+              <div className="px-4 pb-3">
+                <PaginationBar
+                  page={safePage}
+                  pageSize={pageSize}
+                  total={tickets.length}
+                  onPageChange={setPage}
+                  onPageSizeChange={setPageSize}
+                />
+              </div>
             </CardContent>
           </Card>
 

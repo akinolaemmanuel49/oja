@@ -89,3 +89,50 @@ export async function updateTicketStatus(
   );
   return data;
 }
+
+export async function fetchPlatformTickets(params?: {
+  status?: string;
+}): Promise<SupportTicketListResponse> {
+  const { data } = await apiClient.get<SupportTicketListResponse>(
+    "/support/platform/tickets",
+    {
+      params: {
+        status:
+          params?.status && params.status !== "all" ? params.status : undefined,
+      },
+    },
+  );
+  return data;
+}
+
+export async function createPlatformTicket(payload: {
+  category: TicketCategory;
+  subject: string;
+  message: string;
+}): Promise<SupportTicketDetail> {
+  const { data } = await apiClient.post<SupportTicketDetail>(
+    "/support/platform/tickets",
+    payload,
+  );
+  return data;
+}
+
+export async function fetchPlatformTicketDetail(
+  ticketId: string,
+): Promise<SupportTicketDetail> {
+  const { data } = await apiClient.get<SupportTicketDetail>(
+    `/support/platform/tickets/${ticketId}`,
+  );
+  return data;
+}
+
+export async function replyPlatformTicket(
+  ticketId: string,
+  body: string,
+): Promise<SupportMessage> {
+  const { data } = await apiClient.post<SupportMessage>(
+    `/support/platform/tickets/${ticketId}/messages`,
+    { body },
+  );
+  return data;
+}
