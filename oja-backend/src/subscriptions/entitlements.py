@@ -81,7 +81,7 @@ FEATURE_REGISTRY: Dict[FeatureCode, FeatureDefinition] = {
         code="paystack_subaccounts",
         label="Dedicated Paystack Subaccounts",
         description="Configure dedicated bank settlement subaccounts per storefront.",
-        min_plan="enterprise",
+        min_plan="free",
         category="payments",
     ),
     "custom_domains": FeatureDefinition(
