@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 
 class FeatureMetaOut(BaseModel):
@@ -85,3 +85,15 @@ class SubscriptionCancelOut(BaseModel):
     status: str
     cancel_at_period_end: bool
     message: str
+
+
+class NotificationEmailsOut(BaseModel):
+    primary_email: Optional[str] = None
+    extra_emails: List[str] = Field(default_factory=list)
+    owner_email: Optional[str] = None
+    effective_emails: List[str] = Field(default_factory=list)
+
+
+class NotificationEmailsUpdateIn(BaseModel):
+    primary_email: EmailStr
+    extra_emails: List[EmailStr] = Field(default_factory=list, max_length=2)

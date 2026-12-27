@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.dependencies import get_current_user, get_db, require_permission
 from src.subscriptions.schemas import (
+    NotificationEmailsOut,
+    NotificationEmailsUpdateIn,
     PlanOut,
     SubscriptionCancelOut,
     SubscriptionCheckoutIn,
@@ -16,9 +18,11 @@ from src.subscriptions.schemas import (
 )
 from src.subscriptions.service import (
     cancel_subscription_service,
+    get_tenant_notification_emails_service,
     get_tenant_subscription_service,
     initialize_subscription_checkout_service,
     list_plans_service,
+    update_tenant_notification_emails_service,
     verify_subscription_checkout_service,
 )
 from src.users.service import get_user_by_id_service
@@ -99,3 +103,37 @@ async def cancel_tenant_subscription(
     if not tenant_id:
         raise HTTPException(status_code=403, detail="No tenant associated with user")
     return await cancel_subscription_service(db, str(tenant_id))
+
+
+@subscriptions_router.get(
+    "/notification-emails", response_model=NotificationEmailsOut
+)
+async def get_notification_emails(
+    current_user: dict = Depends(require_permission("billing:read")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return the workspace's feature & platform alert email recipients."""
+    tenant_id = current_user.get("tenant_id")
+    if not tenant_id:
+        raise HTTPException(status_code=403, detail="No tenant associated with user")
+    return await get_tenant_notification_emails_service(db, str(tenant_id))
+
+
+@subscriptions_router.put(
+    "/notification-emails", response_model=NotificationEmailsOut
+)
+async def update_notification_emails(
+    data: NotificationEmailsUpdateIn,
+    current_user: dict = Depends(require_permission("billing:manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update the primary alert email and up to 2 extra recipients."""
+    tenant_id = current_user.get("tenant_id")
+    if not tenant_id:
+        raise HTTPException(status_code=403, detail="No tenant associated with user")
+    return await update_tenant_notification_emails_service(
+        db,
+        str(tenant_id),
+        str(data.primary_email),
+        [str(e) for e in data.extra_emails],
+    )
