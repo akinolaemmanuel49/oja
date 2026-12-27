@@ -4,6 +4,7 @@ import { Button, Input, Label, Sheet, SheetContent, SheetFooter, SheetHeader, Sh
 import { Minus, Plus, ShoppingCart, Trash2, User, Tag } from "lucide-react";
 import { useShop } from "@/hooks/useShop";
 import { validateDiscount } from "@/shop/api";
+import { calculatePaystackFeeNGN } from "@/shop/fees";
 
 export function CartDrawer() {
   const {
@@ -216,12 +217,31 @@ export function CartDrawer() {
                 <span>-₦{activePromo.discount_amount.toLocaleString()}</span>
               </div>
             )}
-            <div className="flex items-center justify-between text-sm mb-2 font-semibold">
-              <span>Total</span>
-              <span className="text-base">
-                ₦{(activePromo ? activePromo.total : subtotal).toLocaleString()}
-              </span>
-            </div>
+            {(() => {
+              const netTotal = activePromo ? activePromo.total : subtotal;
+              const feeQuote = calculatePaystackFeeNGN(netTotal);
+              return (
+                <>
+                  <div className="flex items-center justify-between text-sm mb-1">
+                    <span className="text-gray-500">
+                      Payment processing fee
+                      <span className="block text-[11px] text-gray-400">
+                        Paystack (1.5% + ₦100; waived under ₦2,500, capped at ₦2,000)
+                      </span>
+                    </span>
+                    <span className="font-medium">
+                      ₦{feeQuote.processingFee.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-sm mb-2 font-semibold border-t border-gray-100 pt-2">
+                    <span>Total to pay</span>
+                    <span className="text-base">
+                      ₦{feeQuote.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
 
             {!customer && (
               <>

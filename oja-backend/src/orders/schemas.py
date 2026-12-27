@@ -43,10 +43,18 @@ class OrderOut(BaseModel):
     items: List[OrderItemOut] = []
 
 
+class FeeEstimateOut(BaseModel):
+    net_amount: float
+    processing_fee: float
+    total: float
+    currency: str = "NGN"
+
+
 class CheckoutResult(BaseModel):
     order_id: UUID
     order_number: str
     status: str
+    processing_fee: float = 0.0
     total: float
     currency: str
     authorization_url: Optional[str] = None

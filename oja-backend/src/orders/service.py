@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import settings
 from src.core.email import send_order_confirmation_email, send_order_status_email
 from src.carts.service import get_cart_id
+from src.payments.fees import calculate_paystack_fee_ngn
 from src.storefronts.service import storefront_exists_service
 
 logger = logging.getLogger("oja.orders")
@@ -406,7 +407,10 @@ async def checkout_service(
         else:
             raise ValueError(discounted["message"])
 
-    total = round(max(0, subtotal - discount_amount) + shipping_fee, 2)
+    net_total = round(max(0, subtotal - discount_amount) + shipping_fee, 2)
+    fee_quote = calculate_paystack_fee_ngn(net_total)
+    processing_fee = fee_quote["processing_fee"]
+    total = fee_quote["total"]
 
     callback_url = (
         f"{settings.FRONTEND_STOREFRONT_URL}/payment-callback"
@@ -514,6 +518,7 @@ async def checkout_service(
             "order_id": verified["order_id"],
             "order_number": verified["order_number"],
             "status": verified["status"],
+            "processing_fee": processing_fee,
             "total": total,
             "currency": "NGN",
             "authorization_url": None,
@@ -524,6 +529,7 @@ async def checkout_service(
         "order_id": order_row["id"],
         "order_number": order_row["order_number"],
         "status": "pending",
+        "processing_fee": processing_fee,
         "total": total,
         "currency": "NGN",
         "authorization_url": payment.get("authorization_url"),
