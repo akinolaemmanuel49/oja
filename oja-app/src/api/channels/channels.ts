@@ -35,6 +35,7 @@ export interface EmailTemplate {
   header_json: Record<string, unknown>;
   footer_json: Record<string, unknown>;
   theme_json: Record<string, unknown>;
+  transactional_json?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
 }
@@ -149,9 +150,25 @@ export async function upsertEmailTemplate(payload: {
   header_json: Record<string, unknown>;
   footer_json: Record<string, unknown>;
   theme_json: Record<string, unknown>;
+  transactional_json?: Record<string, unknown>;
 }): Promise<EmailTemplate> {
   const { data } = await apiClient.put<EmailTemplate>(
     "/channels/email-template",
+    payload,
+  );
+  return data;
+}
+
+export async function previewTransactionalEmail(payload: {
+  kind: "order_confirmation" | "order_status";
+  store_name: string;
+  header_json: Record<string, unknown>;
+  footer_json: Record<string, unknown>;
+  theme_json: Record<string, unknown>;
+  transactional_json: Record<string, unknown>;
+}): Promise<{ subject: string; html: string }> {
+  const { data } = await apiClient.post<{ subject: string; html: string }>(
+    "/channels/email-template/preview-transactional",
     payload,
   );
   return data;

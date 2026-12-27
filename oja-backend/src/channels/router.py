@@ -11,7 +11,10 @@ from src.channels.schemas import (
     EmailTemplateOut,
     EmailTemplateUpsertIn,
     PublicChannelOut,
+    TransactionalPreviewIn,
+    TransactionalPreviewOut,
 )
+from src.core.email import render_transactional_email_html
 from src.channels.service import (
     create_campaign_service,
     dispatch_campaign_service,
@@ -153,3 +156,43 @@ async def upsert_email_template(
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@channels_router.post(
+    "/email-template/preview-transactional",
+    response_model=TransactionalPreviewOut,
+    dependencies=[Depends(require_feature("mailing_list"))],
+)
+async def preview_transactional_email(
+    data: TransactionalPreviewIn,
+    _current_user: dict = Depends(require_permission("marketing:read")),
+):
+    subject, html_body, _ = render_transactional_email_html(
+        data.kind,
+        store_name=data.store_name or "Your Store",
+        order_number="OJ-261227-A1B2C3",
+        total="NGN 24,500",
+        status="processing" if data.kind == "order_status" else "paid",
+        note="Your package has been handed to our courier and is on the way.",
+        items=[
+            {
+                "product_name": "Essential Heavyweight Tee",
+                "variant_label": "Color: Black, Size: L",
+                "quantity": 1,
+                "subtotal": "NGN 14,500",
+            },
+            {
+                "product_name": "Canvas Studio Tote",
+                "variant_label": "",
+                "quantity": 1,
+                "subtotal": "NGN 10,000",
+            },
+        ],
+        template_row={
+            "header_json": data.header_json,
+            "footer_json": data.footer_json,
+            "theme_json": data.theme_json,
+            "transactional_json": data.transactional_json,
+        },
+    )
+    return TransactionalPreviewOut(subject=subject, html=html_body)

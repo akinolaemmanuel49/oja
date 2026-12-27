@@ -28,6 +28,7 @@ import {
 } from "@/api/promotions/promotions";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import { FeatureGate } from "@/components/billing/FeatureGate";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 import { useEntitlements } from "@/hooks/useEntitlements";
 
 type Tab = "coupons" | "referrals";
@@ -277,6 +278,8 @@ export default function PromotionsPage() {
   const canUsePromotions = hasFeature("promotions_coupons");
   const [tab, setTab] = useState<Tab>("coupons");
   const [showForm, setShowForm] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
@@ -305,8 +308,20 @@ export default function PromotionsPage() {
     onError: (error) => toast.error("Could not update coupon", { description: error.message }),
   });
 
-  const coupons = couponsQuery.data ?? [];
-  const referrals = referralsQuery.data ?? [];
+  const coupons = useMemo(() => couponsQuery.data ?? [], [couponsQuery.data]);
+  const referrals = useMemo(() => referralsQuery.data ?? [], [referralsQuery.data]);
+
+  const activeItemsCount = tab === "coupons" ? coupons.length : referrals.length;
+  const totalPromoPages = Math.max(1, Math.ceil(activeItemsCount / pageSize));
+  const safePromoPage = Math.min(page, totalPromoPages);
+  const pagedCoupons = useMemo(
+    () => coupons.slice((safePromoPage - 1) * pageSize, safePromoPage * pageSize),
+    [coupons, safePromoPage, pageSize],
+  );
+  const pagedReferrals = useMemo(
+    () => referrals.slice((safePromoPage - 1) * pageSize, safePromoPage * pageSize),
+    [referrals, safePromoPage, pageSize],
+  );
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-8">
@@ -331,13 +346,13 @@ export default function PromotionsPage() {
         <div className="flex gap-2">
         <Button
           variant={tab === "coupons" ? "primary" : "outline"}
-          onClick={() => { setTab("coupons"); setShowForm(false); }}
+          onClick={() => { setTab("coupons"); setShowForm(false); setPage(1); }}
         >
           <Tag className="mr-2 h-4 w-4" /> Coupons ({coupons.length})
         </Button>
         <Button
           variant={tab === "referrals" ? "primary" : "outline"}
-          onClick={() => { setTab("referrals"); setShowForm(false); }}
+          onClick={() => { setTab("referrals"); setShowForm(false); setPage(1); }}
         >
           <Gift className="mr-2 h-4 w-4" /> Referrals ({referrals.length})
         </Button>
@@ -391,7 +406,7 @@ export default function PromotionsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {coupons.map((coupon: Coupon) => (
+                    {pagedCoupons.map((coupon: Coupon) => (
                       <tr key={coupon.id} className="border-b last:border-0">
                         <td className="py-3">
                           <div className="font-medium">{coupon.code}</div>
@@ -426,6 +441,13 @@ export default function PromotionsPage() {
                     ))}
                   </tbody>
                 </table>
+                <PaginationBar
+                  page={safePromoPage}
+                  pageSize={pageSize}
+                  total={coupons.length}
+                  onPageChange={setPage}
+                  onPageSizeChange={setPageSize}
+                />
               </div>
             )
           ) : referrals.length === 0 ? (
@@ -447,7 +469,7 @@ export default function PromotionsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {referrals.map((ref) => (
+                  {pagedReferrals.map((ref) => (
                     <tr key={ref.id} className="border-b last:border-0">
                       <td className="py-3 font-medium">{ref.code}</td>
                       <td className="py-3 text-muted-foreground">{ref.owner_email ?? "—"}</td>
@@ -467,6 +489,13 @@ export default function PromotionsPage() {
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                page={safePromoPage}
+                pageSize={pageSize}
+                total={referrals.length}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+              />
             </div>
           )}
         </CardContent>

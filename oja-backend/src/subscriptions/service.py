@@ -125,7 +125,46 @@ def _paystack_headers() -> Dict[str, str]:
     }
 
 
-def _row_to_plan(row: Any) -> PlanOut:
+GET_GLOBAL_FLAGS_QUERY = text("""
+    SELECT feature_code, is_globally_enabled
+    FROM platform_feature_flags
+""")
+
+GET_TENANT_OVERRIDES_QUERY = text("""
+    SELECT feature_code, is_enabled
+    FROM tenant_feature_overrides
+    WHERE tenant_id = :tenant_id
+""")
+
+
+async def _load_feature_controls(
+    db: AsyncSession, tenant_id: Optional[str] = None
+) -> tuple[Dict[str, bool], Dict[str, bool]]:
+    global_flags: Dict[str, bool] = {}
+    overrides: Dict[str, bool] = {}
+    try:
+        gf_rows = (await db.execute(GET_GLOBAL_FLAGS_QUERY)).mappings().all()
+        global_flags = {
+            str(r["feature_code"]): bool(r["is_globally_enabled"]) for r in gf_rows
+        }
+        if tenant_id:
+            ov_rows = (
+                await db.execute(
+                    GET_TENANT_OVERRIDES_QUERY, {"tenant_id": tenant_id}
+                )
+            ).mappings().all()
+            overrides = {
+                str(r["feature_code"]): bool(r["is_enabled"]) for r in ov_rows
+            }
+    except Exception:
+        # Before migration c9d0e1f2a3b4 runs, fallback cleanly to plan defaults
+        pass
+    return global_flags, overrides
+
+
+def _row_to_plan(
+    row: Any, global_flags: Optional[Dict[str, bool]] = None
+) -> PlanOut:
     features = row["features"] if isinstance(row["features"], list) else []
     return PlanOut(
         code=row["code"],
@@ -139,7 +178,9 @@ def _row_to_plan(row: Any) -> PlanOut:
         max_team_members=int(row["max_team_members"]),
         platform_fee_bps=int(row["platform_fee_bps"]),
         features=[str(f) for f in features],
-        entitlements=resolve_entitlements(str(row["code"])),
+        entitlements=resolve_entitlements(
+            str(row["code"]), global_flags=global_flags
+        ),
         is_active=bool(row["is_active"]),
     )
 
@@ -149,8 +190,9 @@ def _metric(used: int, limit: int) -> UsageMetricOut:
 
 
 async def list_plans_service(db: AsyncSession) -> List[PlanOut]:
+    global_flags, _ = await _load_feature_controls(db)
     result = await db.execute(LIST_PLANS_QUERY)
-    return [_row_to_plan(row) for row in result.mappings()]
+    return [_row_to_plan(row, global_flags=global_flags) for row in result.mappings()]
 
 
 async def get_tenant_subscription_service(
@@ -192,7 +234,13 @@ async def get_tenant_subscription_service(
         team_members=_metric(int(counts.get("team_members_count") or 0), plan.max_team_members),
     )
 
-    entitlements = resolve_entitlements(row["plan_code"], status=row["status"])
+    global_flags, overrides = await _load_feature_controls(db, tenant_id)
+    entitlements = resolve_entitlements(
+        row["plan_code"],
+        status=row["status"],
+        overrides=overrides,
+        global_flags=global_flags,
+    )
     feature_catalog = [FeatureMetaOut(**item) for item in list_feature_catalog()]
 
     return TenantSubscriptionOut(
@@ -271,11 +319,14 @@ async def enforce_tenant_feature(
 ) -> None:
     """Verify the tenant's active subscription plan unlocks `feature`."""
     sub = await get_tenant_subscription_service(db, tenant_id)
+    global_flags, overrides = await _load_feature_controls(db, tenant_id)
     check_feature_access(
         feature=feature,
         plan_code=sub.plan_code,
         plan_name=sub.plan_name,
         status=sub.status,
+        overrides=overrides,
+        global_flags=global_flags,
     )
 
 
