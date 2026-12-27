@@ -7,10 +7,13 @@ from src.admin.auth import (
     verify_admin_password,
 )
 from src.core.email import (
+    render_feature_access_change_email_html,
     render_feature_status_email_html,
+    render_storefront_checklist_email_html,
     render_transactional_email_html,
 )
 from src.payments.fees import calculate_paystack_fee_ngn
+from src.storefronts.checklist import evaluate_checklist_items
 from src.subscriptions.entitlements import resolve_entitlements
 
 
@@ -140,6 +143,115 @@ class PlatformAdminAndEmailsTests(unittest.TestCase):
         high = calculate_paystack_fee_ngn(200000)
         self.assertEqual(high["processing_fee"], 2000.0)
         self.assertEqual(high["total"], 202000.0)
+
+    def test_dynamic_plan_features_and_beta_rollout_rules(self) -> None:
+        # Dynamic plan_feature_codes overrides static min_plan
+        custom_free = resolve_entitlements(
+            "free", plan_feature_codes=["paystack_subaccounts", "custom_seo"]
+        )
+        self.assertTrue(custom_free["custom_seo"])
+        self.assertFalse(custom_free["commerce_analytics"])
+
+        beta_cfg = {
+            "commerce_analytics": {
+                "is_beta": True,
+                "beta_plan_code": "growth",
+                "beta_tenant_ids": ["tenant-qualifies", "tenant-on-free"],
+            }
+        }
+        # Enrolled & qualifying plan -> enabled
+        self.assertTrue(
+            resolve_entitlements(
+                "growth", beta_flags=beta_cfg, tenant_id="tenant-qualifies"
+            )["commerce_analytics"]
+        )
+        # Enrolled but plan does not qualify -> denied
+        self.assertFalse(
+            resolve_entitlements(
+                "free", beta_flags=beta_cfg, tenant_id="tenant-on-free"
+            )["commerce_analytics"]
+        )
+        # Qualifying plan but not enrolled -> denied
+        self.assertFalse(
+            resolve_entitlements(
+                "enterprise", beta_flags=beta_cfg, tenant_id="tenant-other"
+            )["commerce_analytics"]
+        )
+        # Global kill-switch overrides beta
+        self.assertFalse(
+            resolve_entitlements(
+                "growth",
+                beta_flags=beta_cfg,
+                global_flags={"commerce_analytics": False},
+                tenant_id="tenant-qualifies",
+            )["commerce_analytics"]
+        )
+
+    def test_feature_access_change_and_checklist_emails(self) -> None:
+        subj, html, plain = render_feature_access_change_email_html(
+            title="Plan update: Growth",
+            added_features=["Custom Domains"],
+            removed_features=["Mailing List"],
+            summary="Your Growth plan features changed.",
+        )
+        self.assertIn("Plan update: Growth", subj)
+        self.assertIn("Custom Domains", html)
+        self.assertIn("Mailing List", plain)
+
+        c_subj, c_html, _ = render_storefront_checklist_email_html(
+            storefront_name="Vole",
+            status_kind="unpublished_critical",
+            reasons=["Paystack subaccount is frozen."],
+        )
+        self.assertIn("Vole", c_subj)
+        self.assertIn("UNPUBLISHED IMMEDIATELY", c_html)
+
+    def test_storefront_checklist_evaluation(self) -> None:
+        missing_sub = evaluate_checklist_items(
+            name="Vole",
+            slug="vole",
+            subaccount_code=None,
+            subaccount_active=True,
+            visible_product_count=2,
+            has_design_pages=True,
+        )
+        self.assertFalse(missing_sub["ready_to_publish"])
+        self.assertEqual(len(missing_sub["critical_failures"]), 1)
+
+        frozen_sub = evaluate_checklist_items(
+            name="Vole",
+            slug="vole",
+            subaccount_code="ACCT_123",
+            subaccount_active=False,
+            visible_product_count=2,
+            has_design_pages=True,
+        )
+        self.assertFalse(frozen_sub["ready_to_publish"])
+        self.assertEqual(len(frozen_sub["critical_failures"]), 1)
+
+        no_products = evaluate_checklist_items(
+            name="Vole",
+            slug="vole",
+            subaccount_code="ACCT_123",
+            subaccount_active=True,
+            visible_product_count=0,
+            has_design_pages=True,
+        )
+        self.assertFalse(no_products["ready_to_publish"])
+        self.assertEqual(len(no_products["critical_failures"]), 0)
+        self.assertEqual(len(no_products["non_critical_failures"]), 1)
+
+        ready = evaluate_checklist_items(
+            name="Vole",
+            slug="vole",
+            subaccount_code="ACCT_123",
+            subaccount_active=True,
+            visible_product_count=3,
+            has_design_pages=True,
+        )
+        self.assertTrue(ready["ready_to_publish"])
+        self.assertEqual(ready["critical_failures"], [])
+        self.assertEqual(ready["non_critical_failures"], [])
 
 
 if __name__ == "__main__":
