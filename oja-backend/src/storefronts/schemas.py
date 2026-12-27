@@ -5,7 +5,7 @@ Storefronts allow users to create and manage their own storefronts, which can be
 """
 
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -19,7 +19,7 @@ class StorefrontCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     slug: str = Field(..., min_length=1, max_length=255, pattern=r"^[a-z0-9-]+$")
     domain: Optional[str] = None
-    status: str = Field(default="active", pattern="^(active|inactive)$")
+    status: str = Field(default="inactive", pattern="^(active|inactive)$")
     meta_title: Optional[str] = None
     meta_description: Optional[str] = None
     og_image: Optional[str] = None
@@ -59,12 +59,33 @@ class StorefrontOut(BaseModel):
     og_image: Optional[str] = None
     favicon: Optional[str] = None
     paystack_subaccount_code: Optional[str] = None
+    unpublish_scheduled_at: Optional[datetime] = None
+    unpublish_reason: Optional[str] = None
     deleted_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
     class Config:
         from_attributes = True
+
+
+class StorefrontChecklistItemOut(BaseModel):
+    key: str
+    label: str
+    completed: bool
+    critical: bool = False
+    detail: str
+
+
+class StorefrontChecklistOut(BaseModel):
+    storefront_id: UUID
+    status: str
+    ready_to_publish: bool
+    critical_failures: List[str] = Field(default_factory=list)
+    non_critical_failures: List[str] = Field(default_factory=list)
+    unpublish_scheduled_at: Optional[datetime] = None
+    unpublish_reason: Optional[str] = None
+    items: List[StorefrontChecklistItemOut] = Field(default_factory=list)
 
 
 class SaveDesignRequest(BaseModel):

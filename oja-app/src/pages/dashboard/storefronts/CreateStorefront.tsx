@@ -114,7 +114,7 @@ export default function CreateStorefront() {
         <CardHeader>
           <CardTitle>Storefront Details</CardTitle>
           <CardDescription>
-            Enter the basic information for your new storefront.
+            New storefronts start as Inactive (Draft) until you complete the Go-Live checklist (Paystack subaccount, design, and at least one visible product).
           </CardDescription>
         </CardHeader>
 
