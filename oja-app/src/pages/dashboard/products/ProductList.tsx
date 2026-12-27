@@ -6,9 +6,10 @@ import { PermissionGuard } from "@/components/guards/PermissionGuard";
 import { usePermissions } from "@/hooks/usePermissions";
 import { fetchProducts } from "@/api/products/fetchProducts";
 import type { Product } from "@/types/product";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import { QuotaBanner } from "@/components/billing/FeatureGate";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 import { ProductImageDisplay } from "./components/ProductImageDisplay";
 import { getVariantSkuDisplay } from "./helpers/getVariantSkuDisplay";
 import { getVariantPriceRange } from "./helpers/getVariantPriceRange";
@@ -17,8 +18,8 @@ import { motion } from "motion/react";
 
 export default function ProductList() {
   const navigate = useNavigate();
-  const page = 1;
-  const pageSize = 20;
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const { can } = usePermissions();
 
   const {
@@ -170,6 +171,13 @@ export default function ProductList() {
                     ))}
                   </tbody>
                 </table>
+                <PaginationBar
+                  page={page}
+                  pageSize={pageSize}
+                  total={totalProductCount}
+                  onPageChange={setPage}
+                  onPageSizeChange={setPageSize}
+                />
               </div>
             ) : (
               <div className="text-center py-12">
