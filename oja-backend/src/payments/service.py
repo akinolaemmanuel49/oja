@@ -85,7 +85,32 @@ async def _create_paystack_subaccount(
         "subaccount_code": data.get("subaccount_code"),
         "domain": data.get("domain"),
         "account_name": data.get("account_name"),
+        "active": bool(data.get("active", True)),
+        "is_verified": bool(data.get("is_verified", True)),
     }
+
+
+async def check_paystack_subaccount_active(
+    subaccount_code: Optional[str], fallback_active: bool = True
+) -> tuple[bool, Optional[str]]:
+    """Verify whether a storefront's Paystack subaccount exists and is active (not frozen)."""
+    if not subaccount_code or not subaccount_code.strip():
+        return False, "No Paystack settlement subaccount configured."
+    if not paystack_configured():
+        if not fallback_active:
+            return False, "Paystack settlement subaccount is frozen/deactivated."
+        return True, None
+    try:
+        info = await _fetch_paystack_subaccount(subaccount_code.strip())
+        if not info.get("active", True):
+            return False, "Paystack settlement subaccount is frozen or deactivated."
+        return True, None
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return False, "Paystack settlement subaccount was not found on Paystack."
+        return fallback_active, None
+    except Exception:
+        return fallback_active, None
 
 
 async def _update_paystack_subaccount(
@@ -113,7 +138,32 @@ async def _update_paystack_subaccount(
         "subaccount_code": data.get("subaccount_code"),
         "domain": data.get("domain"),
         "account_name": data.get("account_name"),
+        "active": bool(data.get("active", True)),
+        "is_verified": bool(data.get("is_verified", True)),
     }
+
+
+async def check_paystack_subaccount_active(
+    subaccount_code: Optional[str], fallback_active: bool = True
+) -> tuple[bool, Optional[str]]:
+    """Verify whether a storefront's Paystack subaccount exists and is active (not frozen)."""
+    if not subaccount_code or not subaccount_code.strip():
+        return False, "No Paystack settlement subaccount configured."
+    if not paystack_configured():
+        if not fallback_active:
+            return False, "Paystack settlement subaccount is frozen/deactivated."
+        return True, None
+    try:
+        info = await _fetch_paystack_subaccount(subaccount_code.strip())
+        if not info.get("active", True):
+            return False, "Paystack settlement subaccount is frozen or deactivated."
+        return True, None
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return False, "Paystack settlement subaccount was not found on Paystack."
+        return fallback_active, None
+    except Exception:
+        return fallback_active, None
 
 
 async def _fetch_paystack_subaccount(subaccount_code: str) -> Dict[str, Any]:
@@ -131,7 +181,32 @@ async def _fetch_paystack_subaccount(subaccount_code: str) -> Dict[str, Any]:
         "subaccount_code": data.get("subaccount_code"),
         "domain": data.get("domain"),
         "account_name": data.get("account_name"),
+        "active": bool(data.get("active", True)),
+        "is_verified": bool(data.get("is_verified", True)),
     }
+
+
+async def check_paystack_subaccount_active(
+    subaccount_code: Optional[str], fallback_active: bool = True
+) -> tuple[bool, Optional[str]]:
+    """Verify whether a storefront's Paystack subaccount exists and is active (not frozen)."""
+    if not subaccount_code or not subaccount_code.strip():
+        return False, "No Paystack settlement subaccount configured."
+    if not paystack_configured():
+        if not fallback_active:
+            return False, "Paystack settlement subaccount is frozen/deactivated."
+        return True, None
+    try:
+        info = await _fetch_paystack_subaccount(subaccount_code.strip())
+        if not info.get("active", True):
+            return False, "Paystack settlement subaccount is frozen or deactivated."
+        return True, None
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return False, "Paystack settlement subaccount was not found on Paystack."
+        return fallback_active, None
+    except Exception:
+        return fallback_active, None
 
 
 GET_STOREFRONT_PAYMENTS_QUERY = text("""
