@@ -9,6 +9,7 @@ import {
   ChevronRight,
   RotateCcw,
   X,
+  HardDrive,
 } from "lucide-react";
 import {
   Button,
@@ -34,6 +35,11 @@ import {
   type WidgetPartSpec,
 } from "@oja/storefront-renderer";
 import { uploadImageToCloudinary } from "@/lib/cloudinaryUpload";
+import {
+  isGoogleDriveConfigured,
+  isGoogleDrivePickerEnabled,
+  pickImagesFromGoogleDrive,
+} from "@/lib/googleDrivePicker";
 
 interface InspectorPanelProps {
   selectedNode: CanvasNode;
@@ -82,6 +88,23 @@ export function InspectorPanel({
       toast.success("Image uploaded");
     } catch {
       toast.error("Image upload failed");
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const handleDriveImageProp = async () => {
+    setUploadingImg(true);
+    try {
+      const urls = await pickImagesFromGoogleDrive({ multiple: false });
+      if (urls[0]) {
+        onUpdateNodeProps({ src: urls[0] });
+        toast.success("Image selected from Google Drive");
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Google Drive upload failed",
+      );
     } finally {
       setUploadingImg(false);
     }
@@ -242,6 +265,7 @@ export function InspectorPanel({
             node={selectedNode}
             onUpdateProps={onUpdateNodeProps}
             onUploadImage={handleUploadImageProp}
+            onDriveImage={handleDriveImageProp}
             uploadingImg={uploadingImg}
           />
         </SectionGroup>
@@ -566,11 +590,13 @@ function PropsEditor({
   node,
   onUpdateProps,
   onUploadImage,
+  onDriveImage,
   uploadingImg,
 }: {
   node: CanvasNode;
   onUpdateProps: (updates: Record<string, unknown>) => void;
   onUploadImage: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onDriveImage: () => void;
   uploadingImg: boolean;
 }) {
   switch (node.type) {
@@ -681,6 +707,18 @@ function PropsEditor({
                   </span>
                 </Button>
               </label>
+              {isGoogleDrivePickerEnabled() && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  disabled={!isGoogleDriveConfigured() || uploadingImg}
+                  onClick={() => void onDriveImage()}
+                  title="Pick from Google Drive"
+                >
+                  <HardDrive className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </div>
           </Field>
           <Field label="Alt Text">

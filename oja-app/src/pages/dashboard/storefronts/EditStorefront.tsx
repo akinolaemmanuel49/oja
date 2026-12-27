@@ -40,6 +40,11 @@ import {
   HardDrive,
 } from "lucide-react";
 import { uploadImageToCloudinary } from "@/lib/cloudinaryUpload";
+import {
+  isGoogleDriveConfigured,
+  isGoogleDrivePickerEnabled,
+  pickImagesFromGoogleDrive,
+} from "@/lib/googleDrivePicker";
 import { UpdateStorefrontMutationFn } from "@/api/storefronts/updateStorefront";
 import { fetchStorefront } from "@/api/storefronts/fetchStorefront";
 import type { UpdateStorefrontRequest } from "@/requests/storefront";
@@ -131,154 +136,23 @@ function SeoImageField({
     }
   };
 
-  const googleDriveEnabled =
-    import.meta.env.VITE_ENABLE_GOOGLE_DRIVE_PICKER === "true";
-  const googleDriveConfigured =
-    Boolean(import.meta.env.VITE_GOOGLE_DRIVE_CLIENT_ID) &&
-    Boolean(import.meta.env.VITE_GOOGLE_API_KEY);
+  const googleDriveEnabled = isGoogleDrivePickerEnabled();
+  const googleDriveConfigured = isGoogleDriveConfigured();
 
   const pickFromGoogleDrive = async () => {
-    const clientId = (import.meta.env.VITE_GOOGLE_DRIVE_CLIENT_ID ?? "").trim();
-    const apiKey = (import.meta.env.VITE_GOOGLE_API_KEY ?? "").trim();
-    const appId = clientId.split("-")[0]?.trim();
-    if (!clientId || !apiKey) {
-      toast.error("Google Drive is not configured", {
-        description:
-          "Set VITE_GOOGLE_DRIVE_CLIENT_ID (OAuth client ID) and VITE_GOOGLE_API_KEY (Google API key with Picker/Drive API enabled) in your app env.",
-      });
-      return;
-    }
-
-    interface LoadedScriptElement extends HTMLScriptElement {
-      _loaded?: boolean;
-    }
-
-    interface GoogleTokenResponse {
-      access_token?: string;
-    }
-
-    interface GooglePickerDoc {
-      url?: string;
-      embedUrl?: string;
-      thumbnailUrl?: string;
-    }
-
-    interface GooglePickerCallbackData {
-      action?: string;
-      docs?: GooglePickerDoc[];
-    }
-
-    interface GooglePickerDocsView {
-      setIncludeFolders: (include: boolean) => GooglePickerDocsView;
-      setMimeTypes: (mimeTypes: string) => GooglePickerDocsView;
-    }
-
-    interface GooglePickerBuilder {
-      addView: (view: GooglePickerDocsView) => GooglePickerBuilder;
-      setOAuthToken: (token: string) => GooglePickerBuilder;
-      setDeveloperKey: (key: string) => GooglePickerBuilder;
-      setAppId: (appId: string) => GooglePickerBuilder;
-      setOrigin: (origin: string) => GooglePickerBuilder;
-      setCallback: (cb: (data: GooglePickerCallbackData) => void) => GooglePickerBuilder;
-      build: () => { setVisible: (visible: boolean) => void };
-    }
-
-    interface GoogleApiWindow extends Window {
-      gapi: {
-        load: (api: string, callback: () => void) => void;
-      };
-      google: {
-        accounts: {
-          oauth2: {
-            initTokenClient: (config: {
-              client_id: string;
-              scope: string;
-              callback: (tokenResponse: GoogleTokenResponse) => void;
-            }) => { requestAccessToken: (opts: { prompt: string }) => void };
-          };
-        };
-        picker: {
-          DocsView: new () => GooglePickerDocsView;
-          PickerBuilder: new () => GooglePickerBuilder;
-          Action: { PICKED: string };
-        };
-      };
-    }
-
-    // Load Google APIs on demand.
-    const loadScript = (src: string) =>
-      new Promise<void>((resolve, reject) => {
-        const existing = document.querySelector(`script[src="${src}"]`) as LoadedScriptElement | null;
-        if (existing) {
-          if (existing._loaded) return resolve();
-          existing.addEventListener("load", () => resolve());
-          existing.addEventListener("error", () => reject(new Error("Failed to load Google API")));
-          return;
-        }
-        const s = document.createElement("script") as LoadedScriptElement;
-        s.src = src;
-        s.async = true;
-        s.defer = true;
-        s.onload = () => {
-          s._loaded = true;
-          resolve();
-        };
-        s.onerror = () => reject(new Error("Failed to load Google API"));
-        document.body.appendChild(s);
-      });
-
+    setUploading(true);
     try {
-      await Promise.all([
-        loadScript("https://apis.google.com/js/api.js"),
-        loadScript("https://accounts.google.com/gsi/client"),
-      ]);
-
-      const gWin = window as unknown as GoogleApiWindow;
-      await new Promise<void>((resolve) => gWin.gapi.load("picker", resolve));
-
-      const tokenClient = gWin.google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: "https://www.googleapis.com/auth/drive.readonly",
-        callback: (tokenResponse: GoogleTokenResponse) => {
-          const accessToken = tokenResponse?.access_token;
-          if (!accessToken) {
-            toast.error("Google Drive authorization failed");
-            return;
-          }
-          const view = new gWin.google.picker.DocsView()
-            .setIncludeFolders(false)
-            .setMimeTypes("image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml");
-          const pickerBuilder = new gWin.google.picker.PickerBuilder()
-            .addView(view)
-            .setOAuthToken(accessToken)
-            .setDeveloperKey(apiKey)
-            .setOrigin(window.location.origin);
-          if (appId && /^\d+$/.test(appId)) {
-            pickerBuilder.setAppId(appId);
-          }
-          const picker = pickerBuilder
-            .setCallback((data: GooglePickerCallbackData) => {
-              if (data.action === gWin.google.picker.Action.PICKED) {
-                const doc = data.docs?.[0];
-                // Prefer a direct content link; fall back to url/thumb.
-                const url = doc?.url || doc?.embedUrl || doc?.thumbnailUrl;
-                if (url) {
-                  onChange(url);
-                  toast.success("Image selected from Google Drive");
-                } else {
-                  toast.error("Could not read the selected file URL");
-                }
-              }
-            })
-            .build();
-          picker.setVisible(true);
-        },
-      });
-      tokenClient.requestAccessToken({ prompt: "consent" });
+      const urls = await pickImagesFromGoogleDrive({ multiple: false });
+      if (urls[0]) {
+        onChange(urls[0]);
+        toast.success("Image selected from Google Drive");
+      }
     } catch (err) {
       toast.error("Could not open Google Drive picker", {
         description: err instanceof Error ? err.message : "Please try again.",
       });
+    } finally {
+      setUploading(false);
     }
   };
 
