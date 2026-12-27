@@ -241,6 +241,9 @@ async def get_tenant_subscription_service(
         overrides=overrides,
         global_flags=global_flags,
     )
+    globally_disabled_features = [
+        code for code, enabled in global_flags.items() if enabled is False
+    ]
     feature_catalog = [FeatureMetaOut(**item) for item in list_feature_catalog()]
 
     return TenantSubscriptionOut(
@@ -255,6 +258,7 @@ async def get_tenant_subscription_service(
         cancel_at_period_end=bool(row["cancel_at_period_end"]),
         platform_fee_bps=plan.platform_fee_bps,
         entitlements=entitlements,
+        globally_disabled_features=globally_disabled_features,
         feature_catalog=feature_catalog,
         plan=plan,
         usage=usage,

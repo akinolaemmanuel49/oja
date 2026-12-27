@@ -54,6 +54,7 @@ export type TenantSubscription = {
   cancel_at_period_end: boolean;
   platform_fee_bps: number;
   entitlements?: Record<string, boolean>;
+  globally_disabled_features?: string[];
   feature_catalog?: FeatureMeta[];
   plan: PlanTier;
   usage: {
