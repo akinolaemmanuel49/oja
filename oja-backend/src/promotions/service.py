@@ -199,8 +199,25 @@ async def _customer_redemptions(
 
 
 async def validate_discount_service(db: AsyncSession, storefront_id: str, code: str, subtotal: float, customer_id=None, customer_email=None) -> Dict[str, Any]:
+    try:
+        tenant_id = await _storefront_tenant(db, storefront_id)
+        from src.subscriptions.service import get_tenant_subscription_service
+
+        sub = await get_tenant_subscription_service(db, tenant_id)
+        coupons_enabled = bool(sub.entitlements.get("promotions_coupons", False))
+        referrals_enabled = bool(sub.entitlements.get("promotions_referrals", False))
+    except Exception:
+        coupons_enabled = True
+        referrals_enabled = True
+
     coupon = (await db.execute(GET_COUPON, {"code": code.strip(), "storefront_id": storefront_id})).mappings().first()
     if coupon:
+        if not coupons_enabled:
+            return {
+                "valid": False, "code": code, "discount_type": "",
+                "discount_amount": 0, "total": subtotal, "kind": "coupon",
+                "message": "Coupons are not enabled on this store's current plan.",
+            }
         if coupon["min_order_amount"] and subtotal < float(coupon["min_order_amount"]):
             return {
                 "valid": False, "code": code, "discount_type": coupon["discount_type"],
@@ -227,6 +244,12 @@ async def validate_discount_service(db: AsyncSession, storefront_id: str, code: 
 
     ref = (await db.execute(GET_REFERRAL, {"code": code.strip(), "storefront_id": storefront_id})).mappings().first()
     if ref:
+        if not referrals_enabled:
+            return {
+                "valid": False, "code": code, "discount_type": "",
+                "discount_amount": 0, "total": subtotal, "kind": "referral",
+                "message": "Referral codes are not enabled on this store's current plan.",
+            }
         if ref["max_redemptions"] and customer_id:
             used = await _customer_redemptions(
                 db, REFERRAL_CUSTOMER_REDEMPTIONS, "referral_id", str(ref["id"]),
