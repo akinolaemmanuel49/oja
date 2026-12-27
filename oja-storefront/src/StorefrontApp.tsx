@@ -1,6 +1,6 @@
-import { lazy } from "react";
+import { lazy, useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { Toaster } from "@oja/ui";
 
 // Pages
@@ -41,6 +41,14 @@ interface StorefrontAppProps {
   routerBasename?: string;
 }
 
+function ScrollToTop() {
+  const { pathname, search } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [pathname, search]);
+  return null;
+}
+
 /**
  * Main Storefront Application Component
  *
@@ -77,6 +85,7 @@ export default function StorefrontApp({
     <QueryClientProvider client={queryClient}>
       <ShopProvider storefrontSlug={storefrontSlug}>
         <BrowserRouter basename={routerBasename}>
+          <ScrollToTop />
           <Routes>
             {/* Home page */}
             <Route

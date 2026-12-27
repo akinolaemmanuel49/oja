@@ -37,10 +37,16 @@ class AdminFeatureFlagOut(BaseModel):
     min_plan: str
     category: str
     is_globally_enabled: bool
+    is_beta: bool = False
+    beta_plan_code: Optional[str] = None
+    beta_tenant_ids: List[str] = Field(default_factory=list)
 
 
 class AdminFeatureFlagUpdateIn(BaseModel):
-    is_globally_enabled: bool
+    is_globally_enabled: Optional[bool] = None
+    is_beta: Optional[bool] = None
+    beta_plan_code: Optional[Literal["free", "growth", "enterprise"]] = None
+    beta_tenant_ids: Optional[List[str]] = None
 
 
 class AdminPlanOut(BaseModel):
@@ -55,6 +61,7 @@ class AdminPlanOut(BaseModel):
     max_team_members: int
     platform_fee_bps: int
     features: List[str] = Field(default_factory=list)
+    entitlement_codes: List[str] = Field(default_factory=list)
     is_active: bool
 
 
@@ -68,6 +75,7 @@ class AdminPlanUpdateIn(BaseModel):
     max_team_members: Optional[int] = None
     platform_fee_bps: Optional[int] = Field(default=None, ge=0, le=5000)
     features: Optional[List[str]] = None
+    entitlement_codes: Optional[List[str]] = None
     is_active: Optional[bool] = None
 
 

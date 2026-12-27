@@ -4,12 +4,14 @@ import { Button, Input, Label, Sheet, SheetContent, SheetFooter, SheetHeader, Sh
 import { Minus, Plus, ShoppingCart, Trash2, User, Tag } from "lucide-react";
 import { useShop } from "@/hooks/useShop";
 import { validateDiscount } from "@/shop/api";
+import { calculatePaystackFeeNGN } from "@/shop/fees";
 
 export function CartDrawer() {
   const {
     cart,
     cartLoading,
     storefrontId,
+    promotionsEnabled,
     customer,
     isCartOpen,
     setCartOpen,
@@ -169,42 +171,48 @@ export function CartDrawer() {
 
         {items.length > 0 && (
           <SheetFooter>
-            <div className="mb-3 rounded-lg border border-gray-200 p-3">
-              <Label htmlFor="promo-code" className="text-xs text-gray-500">
-                Coupon or referral code
-              </Label>
-              <div className="mt-1.5 flex gap-2">
-                <Input
-                  id="promo-code"
-                  value={promoInput}
-                  onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                  placeholder="e.g. SAVE10"
-                  className="uppercase"
-                />
-                <Button
-                  variant="outline"
-                  onClick={() => void applyPromo()}
-                  disabled={validatingPromo || !promoInput.trim()}
-                >
-                  <Tag className="mr-1.5 h-3.5 w-3.5" />
-                  {validatingPromo ? "Checking" : "Apply"}
-                </Button>
-              </div>
-              {activePromo && (
-                <div className="mt-2 flex items-center justify-between text-xs">
-                  <span className="text-emerald-600">
-                    {activePromo.code} · {activePromo.message}
-                  </span>
-                  <button
-                    type="button"
-                    className="text-gray-400 hover:text-gray-700"
-                    onClick={() => { setPromo(null); setPromoInput(""); }}
+            {(promotionsEnabled.coupons || promotionsEnabled.referrals) && (
+              <div className="mb-3 rounded-lg border border-gray-200 p-3">
+                <Label htmlFor="promo-code" className="text-xs text-gray-500">
+                  {promotionsEnabled.coupons && promotionsEnabled.referrals
+                    ? "Coupon or referral code"
+                    : promotionsEnabled.coupons
+                      ? "Coupon code"
+                      : "Referral code"}
+                </Label>
+                <div className="mt-1.5 flex gap-2">
+                  <Input
+                    id="promo-code"
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                    placeholder="e.g. SAVE10"
+                    className="uppercase"
+                  />
+                  <Button
+                    variant="outline"
+                    onClick={() => void applyPromo()}
+                    disabled={validatingPromo || !promoInput.trim()}
                   >
-                    Remove
-                  </button>
+                    <Tag className="mr-1.5 h-3.5 w-3.5" />
+                    {validatingPromo ? "Checking" : "Apply"}
+                  </Button>
                 </div>
-              )}
-            </div>
+                {activePromo && (
+                  <div className="mt-2 flex items-center justify-between text-xs">
+                    <span className="text-emerald-600">
+                      {activePromo.code} · {activePromo.message}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-gray-400 hover:text-gray-700"
+                      onClick={() => { setPromo(null); setPromoInput(""); }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex items-center justify-between text-sm mb-1">
               <span className="text-gray-500">Subtotal</span>
@@ -216,12 +224,31 @@ export function CartDrawer() {
                 <span>-₦{activePromo.discount_amount.toLocaleString()}</span>
               </div>
             )}
-            <div className="flex items-center justify-between text-sm mb-2 font-semibold">
-              <span>Total</span>
-              <span className="text-base">
-                ₦{(activePromo ? activePromo.total : subtotal).toLocaleString()}
-              </span>
-            </div>
+            {(() => {
+              const netTotal = activePromo ? activePromo.total : subtotal;
+              const feeQuote = calculatePaystackFeeNGN(netTotal);
+              return (
+                <>
+                  <div className="flex items-center justify-between text-sm mb-1">
+                    <span className="text-gray-500">
+                      Payment processing fee
+                      <span className="block text-[11px] text-gray-400">
+                        Paystack (1.5% + ₦100; waived under ₦2,500, capped at ₦2,000)
+                      </span>
+                    </span>
+                    <span className="font-medium">
+                      ₦{feeQuote.processingFee.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-sm mb-2 font-semibold border-t border-gray-100 pt-2">
+                    <span>Total to pay</span>
+                    <span className="text-base">
+                      ₦{feeQuote.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
 
             {!customer && (
               <>

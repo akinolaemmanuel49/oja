@@ -13,6 +13,7 @@ export type EntitlementContextType = {
   planName: string;
   isLoading: boolean;
   hasFeature: (feature: FeatureCode) => boolean;
+  isGloballyDisabled: (feature: FeatureCode) => boolean;
   getFeatureMeta: (feature: FeatureCode) => FeatureMeta | undefined;
   getQuota: (resource: QuotaResource) => UsageMetric | undefined;
   isQuotaExceeded: (resource: QuotaResource) => boolean;

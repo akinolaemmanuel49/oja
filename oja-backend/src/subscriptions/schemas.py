@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 
 class FeatureMetaOut(BaseModel):
@@ -55,6 +55,7 @@ class TenantSubscriptionOut(BaseModel):
     cancel_at_period_end: bool = False
     platform_fee_bps: int
     entitlements: Dict[str, bool] = Field(default_factory=dict)
+    globally_disabled_features: List[str] = Field(default_factory=list)
     feature_catalog: List[FeatureMetaOut] = Field(default_factory=list)
     plan: PlanOut
     usage: TenantUsageOut
@@ -84,3 +85,34 @@ class SubscriptionCancelOut(BaseModel):
     status: str
     cancel_at_period_end: bool
     message: str
+
+
+class NotificationEmailsOut(BaseModel):
+    primary_email: Optional[str] = None
+    extra_emails: List[str] = Field(default_factory=list)
+    owner_email: Optional[str] = None
+    effective_emails: List[str] = Field(default_factory=list)
+
+
+class NotificationEmailsUpdateIn(BaseModel):
+    primary_email: EmailStr
+    extra_emails: List[EmailStr] = Field(default_factory=list, max_length=2)
+
+
+class PlanConflictOut(BaseModel):
+    kind: Literal["quota", "feature"]
+    code: str
+    label: str
+    detail: str
+
+
+class PlanChangeCheckOut(BaseModel):
+    current_plan_code: str
+    target_plan_code: str
+    direction: Literal["upgrade", "downgrade", "same"]
+    allowed: bool
+    blocked_by_active_paid_plan: bool
+    has_warnings: bool = False
+    quota_conflicts: List[PlanConflictOut] = Field(default_factory=list)
+    feature_conflicts: List[PlanConflictOut] = Field(default_factory=list)
+    summary: str

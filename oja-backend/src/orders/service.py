@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import settings
 from src.core.email import send_order_confirmation_email, send_order_status_email
 from src.carts.service import get_cart_id
+from src.payments.fees import calculate_paystack_fee_ngn
 from src.storefronts.service import storefront_exists_service
 
 logger = logging.getLogger("oja.orders")
@@ -406,7 +407,10 @@ async def checkout_service(
         else:
             raise ValueError(discounted["message"])
 
-    total = round(max(0, subtotal - discount_amount) + shipping_fee, 2)
+    net_total = round(max(0, subtotal - discount_amount) + shipping_fee, 2)
+    fee_quote = calculate_paystack_fee_ngn(net_total)
+    processing_fee = fee_quote["processing_fee"]
+    total = fee_quote["total"]
 
     callback_url = (
         f"{settings.FRONTEND_STOREFRONT_URL}/payment-callback"
@@ -514,6 +518,7 @@ async def checkout_service(
             "order_id": verified["order_id"],
             "order_number": verified["order_number"],
             "status": verified["status"],
+            "processing_fee": processing_fee,
             "total": total,
             "currency": "NGN",
             "authorization_url": None,
@@ -524,6 +529,7 @@ async def checkout_service(
         "order_id": order_row["id"],
         "order_number": order_row["order_number"],
         "status": "pending",
+        "processing_fee": processing_fee,
         "total": total,
         "currency": "NGN",
         "authorization_url": payment.get("authorization_url"),
@@ -619,16 +625,29 @@ async def verify_order_service(
                 name_row = name_result.mappings().first()
                 if name_row:
                     storefront_name = name_row["name"]
-                    tpl_res = await db.execute(
-                        GET_STOREFRONT_EMAIL_TEMPLATE_QUERY,
-                        {
-                            "tenant_id": name_row["tenant_id"],
-                            "storefront_id": order_row["storefront_id"],
-                        },
-                    )
-                    tpl_m = tpl_res.mappings().first()
-                    if tpl_m:
-                        template_row = dict(tpl_m)
+                    use_custom_tpl = False
+                    try:
+                        from src.subscriptions.service import (
+                            get_tenant_subscription_service,
+                        )
+
+                        sub = await get_tenant_subscription_service(
+                            db, str(name_row["tenant_id"])
+                        )
+                        use_custom_tpl = bool(sub.entitlements.get("mailing_list", False))
+                    except Exception:
+                        use_custom_tpl = False
+                    if use_custom_tpl:
+                        tpl_res = await db.execute(
+                            GET_STOREFRONT_EMAIL_TEMPLATE_QUERY,
+                            {
+                                "tenant_id": name_row["tenant_id"],
+                                "storefront_id": order_row["storefront_id"],
+                            },
+                        )
+                        tpl_m = tpl_res.mappings().first()
+                        if tpl_m:
+                            template_row = dict(tpl_m)
             items_res = await db.execute(
                 GET_ORDER_ITEMS_QUERY, {"order_id": order_row["id"]}
             )
@@ -802,16 +821,27 @@ async def update_order_status_service(
         try:
             template_row = None
             if updated.get("storefront_id"):
-                tpl_res = await db.execute(
-                    GET_STOREFRONT_EMAIL_TEMPLATE_QUERY,
-                    {
-                        "tenant_id": tenant_id,
-                        "storefront_id": updated["storefront_id"],
-                    },
-                )
-                tpl_m = tpl_res.mappings().first()
-                if tpl_m:
-                    template_row = dict(tpl_m)
+                use_custom_tpl = False
+                try:
+                    from src.subscriptions.service import (
+                        get_tenant_subscription_service,
+                    )
+
+                    sub = await get_tenant_subscription_service(db, str(tenant_id))
+                    use_custom_tpl = bool(sub.entitlements.get("mailing_list", False))
+                except Exception:
+                    use_custom_tpl = False
+                if use_custom_tpl:
+                    tpl_res = await db.execute(
+                        GET_STOREFRONT_EMAIL_TEMPLATE_QUERY,
+                        {
+                            "tenant_id": tenant_id,
+                            "storefront_id": updated["storefront_id"],
+                        },
+                    )
+                    tpl_m = tpl_res.mappings().first()
+                    if tpl_m:
+                        template_row = dict(tpl_m)
             items_res = await db.execute(
                 GET_ORDER_ITEMS_QUERY, {"order_id": order_id}
             )

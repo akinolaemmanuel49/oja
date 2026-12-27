@@ -38,7 +38,7 @@ INSERT_STOREFRONT_QUERY = text("""
 GET_STOREFRONT_QUERY = text("""
     SELECT id, tenant_id, name, slug, slug_updated_at, domain, status, design_config,
            meta_title, meta_description, og_image, favicon,
-           paystack_subaccount_code,
+           paystack_subaccount_code, unpublish_scheduled_at, unpublish_reason,
            deleted_at, created_at, updated_at
     FROM storefronts
     WHERE id = :id AND tenant_id = :tenant_id
@@ -47,6 +47,7 @@ GET_STOREFRONT_QUERY = text("""
 GET_STOREFRONT_BY_SLUG_QUERY = text("""
     SELECT id, tenant_id, name, slug, slug_updated_at, domain, status, design_config,
            meta_title, meta_description, og_image, favicon,
+           unpublish_scheduled_at, unpublish_reason,
            deleted_at, created_at, updated_at
     FROM storefronts
     WHERE slug = :slug
@@ -55,7 +56,7 @@ GET_STOREFRONT_BY_SLUG_QUERY = text("""
 LIST_STOREFRONTS_QUERY = text("""
 SELECT id, tenant_id, name, slug, slug_updated_at, domain, status, design_config,
        meta_title, meta_description, og_image, favicon,
-       paystack_subaccount_code,
+       paystack_subaccount_code, unpublish_scheduled_at, unpublish_reason,
        deleted_at, created_at, updated_at
 FROM storefronts
 WHERE tenant_id = :tenant_id
@@ -123,6 +124,10 @@ async def create_storefront_service(
     """
 
     await enforce_tenant_quota(db, tenant_id, "storefronts")
+    if data.status == "active":
+        raise ValueError(
+            "Complete the Go-Live checklist (Paystack subaccount, design, and at least one visible product) before publishing your storefront."
+        )
     if data.domain and data.domain.strip():
         await enforce_tenant_feature(db, tenant_id, "custom_domains")
     if any(
@@ -190,6 +195,39 @@ async def get_storefront_service(
     raise ValueError("Storefront not found")
 
 
+def apply_plan_entitlements_to_public_storefront(
+    data_dict: Dict[str, Any], entitlements: Dict[str, bool]
+) -> Dict[str, Any]:
+    """Strip paid-tier runtime advantages on public storefront resolution when downgraded."""
+    out = dict(data_dict)
+    out["promotions_coupons_enabled"] = bool(
+        entitlements.get("promotions_coupons", False)
+    )
+    out["promotions_referrals_enabled"] = bool(
+        entitlements.get("promotions_referrals", False)
+    )
+    if not entitlements.get("custom_seo", False):
+        out["meta_title"] = None
+        out["meta_description"] = None
+        out["og_image"] = None
+        out["favicon"] = None
+    if not entitlements.get("custom_domains", False):
+        out["domain"] = None
+    if not entitlements.get("custom_pages", False):
+        design = out.get("design_config")
+        if isinstance(design, dict) and isinstance(design.get("pages"), list):
+            kept_pages: List[Any] = []
+            custom_seen = 0
+            for p in design["pages"]:
+                if isinstance(p, dict) and p.get("kind") == "custom":
+                    if custom_seen >= 1:
+                        continue
+                    custom_seen += 1
+                kept_pages.append(p)
+            out["design_config"] = {**design, "pages": kept_pages}
+    return out
+
+
 async def get_resolve_slug_and_get_storefront_service(
     db: AsyncSession, storefront_slug: str
 ) -> StorefrontOut:
@@ -210,7 +248,34 @@ async def get_resolve_slug_and_get_storefront_service(
 
     row = result.mappings().first()
     if row:
-        return StorefrontOut(**dict(row))
+        if row["status"] == "active":
+            try:
+                from src.storefronts.checklist import (
+                    evaluate_and_reconcile_storefront_checklist,
+                )
+
+                reconciled = await evaluate_and_reconcile_storefront_checklist(
+                    db, str(row["id"]), verify_paystack=False, notify=True
+                )
+                if reconciled["status"] != row["status"]:
+                    refreshed = await db.execute(
+                        GET_STOREFRONT_BY_SLUG_QUERY,
+                        {"slug": storefront_slug},
+                    )
+                    row = refreshed.mappings().first() or row
+            except Exception:
+                pass
+        data_dict = dict(row)
+        try:
+            from src.subscriptions.service import get_tenant_subscription_service
+
+            sub = await get_tenant_subscription_service(db, str(row["tenant_id"]))
+            data_dict = apply_plan_entitlements_to_public_storefront(
+                data_dict, sub.entitlements
+            )
+        except Exception:
+            pass
+        return StorefrontOut(**data_dict)
     raise ValueError("Storefront not found")
 
 
@@ -321,6 +386,25 @@ async def update_storefront_service(
             params["domain"] = data.domain
 
         if data.status is not None:
+            if data.status == "active":
+                from src.storefronts.checklist import (
+                    evaluate_and_reconcile_storefront_checklist,
+                )
+
+                checklist = await evaluate_and_reconcile_storefront_checklist(
+                    db, storefront_id, verify_paystack=True, notify=False
+                )
+                if not checklist["ready_to_publish"]:
+                    missing = (
+                        checklist["critical_failures"]
+                        + checklist["non_critical_failures"]
+                    )
+                    raise ValueError(
+                        "Cannot publish storefront until the Go-Live checklist is complete: "
+                        + " ".join(missing)
+                    )
+                updates.append("unpublish_scheduled_at = NULL")
+                updates.append("unpublish_reason = NULL")
             updates.append("status = :status")
             params["status"] = data.status
 
@@ -357,6 +441,7 @@ async def update_storefront_service(
             WHERE id = :id AND tenant_id = :tenant_id
             RETURNING id, tenant_id, name, slug, domain, status, design_config,
                       meta_title, meta_description, og_image, favicon,
+                      paystack_subaccount_code, unpublish_scheduled_at, unpublish_reason,
                       created_at, updated_at, slug_updated_at
         """)
 

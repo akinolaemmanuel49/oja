@@ -47,6 +47,7 @@ import {
 } from "@/lib/googleDrivePicker";
 import { UpdateStorefrontMutationFn } from "@/api/storefronts/updateStorefront";
 import { fetchStorefront } from "@/api/storefronts/fetchStorefront";
+import { fetchStorefrontChecklist } from "@/api/storefronts/fetchChecklist";
 import type { UpdateStorefrontRequest } from "@/requests/storefront";
 import type { Storefront, StorefrontStatus } from "@/types/storefront";
 import { AppHref } from "@/routes/constants";
@@ -247,6 +248,17 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
   const queryClient = useQueryClient();
   const { hasFeature } = useEntitlements();
   const canCustomDomain = hasFeature("custom_domains");
+  const canCustomSeo = hasFeature("custom_seo");
+
+  const {
+    data: checklist,
+    isLoading: checklistLoading,
+    refetch: refetchChecklist,
+    isFetching: checklistFetching,
+  } = useQuery({
+    queryKey: ["storefront-checklist", storefront.id],
+    queryFn: () => fetchStorefrontChecklist(storefront.id, true),
+  });
 
   const [formData, setFormData] = useState<UpdateStorefrontRequest>({
     name: storefront.name,
@@ -342,6 +354,85 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
       <h1 className="text-3xl font-bold mb-1">Edit Storefront</h1>
       <p className="text-gray-600 mb-6">{storefront.name}</p>
 
+      <Card className="mb-6">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">Go-Live Checklist</CardTitle>
+              <CardDescription>
+                Complete all items before publishing. Missing or frozen Paystack subaccounts take a live store offline immediately; non-critical gaps start a 24-hour grace timer.
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={checklistFetching}
+              onClick={() => void refetchChecklist()}
+            >
+              {checklistFetching ? "Verifying…" : "Verify now"}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {checklist?.unpublish_scheduled_at && (
+            <Alert variant="destructive">
+              <AlertDescription className="text-xs">
+                <strong>Scheduled unpublish:</strong>{" "}
+                {new Date(checklist.unpublish_scheduled_at).toLocaleString()} —{" "}
+                {checklist.unpublish_reason}
+              </AlertDescription>
+            </Alert>
+          )}
+          {!checklist?.unpublish_scheduled_at && checklist?.unpublish_reason && (
+            <Alert variant="destructive">
+              <AlertDescription className="text-xs">
+                <strong>Storefront unpublished:</strong> {checklist.unpublish_reason}
+              </AlertDescription>
+            </Alert>
+          )}
+          {checklistLoading ? (
+            <p className="text-xs text-muted-foreground">Checking readiness…</p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(checklist?.items ?? []).map((item) => (
+                <div
+                  key={item.key}
+                  className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-xs ${
+                    item.completed
+                      ? "border-emerald-200 bg-emerald-50/50"
+                      : item.critical
+                        ? "border-red-200 bg-red-50/60"
+                        : "border-amber-200 bg-amber-50/50"
+                  }`}
+                >
+                  {item.completed ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <Circle
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        item.critical ? "text-red-600" : "text-amber-600"
+                      }`}
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-medium text-foreground">
+                      <span>{item.label}</span>
+                      {item.critical && (
+                        <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+                          Critical
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-muted-foreground">{item.detail}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader className="space-y-4">
           <div>
@@ -376,9 +467,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
         </CardHeader>
         <CardContent>
           {tab === "payments" ? (
-            <FeatureGate feature="paystack_subaccounts">
-              <StorefrontPaymentsForm storefront={storefront} />
-            </FeatureGate>
+            <StorefrontPaymentsForm storefront={storefront} />
           ) : (
             <form onSubmit={handleSubmit} className="space-y-6">
             <Tabs value={tab} onValueChange={setTab}>
@@ -448,22 +537,44 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                   <Label htmlFor="status">Status</Label>
                   <Select
                     value={formData.status}
-                    onValueChange={(v) => handleFieldChange("status", v)}
+                    onValueChange={(v) => {
+                      if (v === "active" && checklist && !checklist.ready_to_publish) {
+                        toast.error(
+                          "Complete the Go-Live checklist above before publishing.",
+                        );
+                        return;
+                      }
+                      handleFieldChange("status", v);
+                    }}
                     disabled={updateStorefrontMutation.isPending}
                   >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-white">
-                      <SelectItem value="active">Active</SelectItem>
+                      <SelectItem value="active">
+                        Active
+                        {checklist && !checklist.ready_to_publish
+                          ? " (Complete checklist first)"
+                          : ""}
+                      </SelectItem>
                       <SelectItem value="inactive">Inactive</SelectItem>
                     </SelectContent>
                   </Select>
+                  {checklist && !checklist.ready_to_publish && (
+                    <p className="text-xs text-amber-700">
+                      Complete the Go-Live checklist above before setting this storefront to Active.
+                    </p>
+                  )}
                 </div>
               </TabsContent>
 
               <TabsContent value="seo" className="space-y-6">
-                <FeatureGate feature="custom_seo">
+                {!canCustomSeo && (
+                  <FeatureGate feature="custom_seo" mode="inline">
+                    <></>
+                  </FeatureGate>
+                )}
                 <div className="flex items-start gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-700">
                   <Rocket className="mt-0.5 h-4 w-4 shrink-0" />
                   <p>
@@ -481,7 +592,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     onChange={(e) =>
                       handleFieldChange("meta_title", e.target.value)
                     }
-                    disabled={updateStorefrontMutation.isPending}
+                    disabled={!canCustomSeo || updateStorefrontMutation.isPending}
                   />
                   <p className="text-xs text-gray-500">
                     {formData.meta_title?.length ?? 0}/{SEO_MAX_TITLE} characters
@@ -498,7 +609,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     onChange={(e) =>
                       handleFieldChange("meta_description", e.target.value)
                     }
-                    disabled={updateStorefrontMutation.isPending}
+                    disabled={!canCustomSeo || updateStorefrontMutation.isPending}
                   />
                   <p className="text-xs text-gray-500">
                     {formData.meta_description?.length ?? 0}/{SEO_MAX_DESCRIPTION}{" "}
@@ -511,7 +622,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                   label="Social Preview Image"
                   value={formData.og_image || ""}
                   placeholder="https://… (used for OG and Twitter cards)"
-                  disabled={updateStorefrontMutation.isPending}
+                  disabled={!canCustomSeo || updateStorefrontMutation.isPending}
                   onChange={(v) => handleFieldChange("og_image", v)}
                 />
 
@@ -520,7 +631,7 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                   label="Favicon"
                   value={formData.favicon || ""}
                   placeholder="https://… (browser tab icon)"
-                  disabled={updateStorefrontMutation.isPending}
+                  disabled={!canCustomSeo || updateStorefrontMutation.isPending}
                   onChange={(v) => handleFieldChange("favicon", v)}
                 />
 
@@ -679,7 +790,6 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
                     );
                   })}
                 </div>
-                </FeatureGate>
               </TabsContent>
             </Tabs>
 

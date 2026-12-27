@@ -170,6 +170,7 @@ export interface StorefrontRendererProps {
   forcedBreakpoint?: Breakpoint;
   editor?: StudioEditorBridge;
   productSelector?: ReactNode;
+  afterContent?: ReactNode;
 }
 
 export function StorefrontRenderer({
@@ -181,6 +182,7 @@ export function StorefrontRenderer({
   forcedBreakpoint,
   editor,
   productSelector,
+  afterContent,
 }: StorefrontRendererProps) {
   const breakpoint = useLiveBreakpoint(editor?.breakpoint ?? forcedBreakpoint);
 
@@ -377,6 +379,7 @@ export function StorefrontRenderer({
                   </button>
                 </div>
               )}
+              {afterContent}
             </main>
 
             {/* Global Footer */}
