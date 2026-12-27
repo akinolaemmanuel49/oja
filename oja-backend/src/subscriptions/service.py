@@ -18,6 +18,9 @@ from src.core.exceptions import (
 )
 from src.payments.service import paystack_configured
 from src.subscriptions.entitlements import (
+    ACTIVE_SUBSCRIPTION_STATUSES,
+    FEATURE_REGISTRY,
+    PLAN_RANK,
     FeatureCode,
     check_feature_access,
     effective_plan_code,
@@ -26,6 +29,8 @@ from src.subscriptions.entitlements import (
 )
 from src.subscriptions.schemas import (
     FeatureMetaOut,
+    PlanChangeCheckOut,
+    PlanConflictOut,
     PlanOut,
     SubscriptionCancelOut,
     SubscriptionCheckoutOut,
@@ -405,6 +410,239 @@ async def activate_tenant_plan(
     )
 
 
+def evaluate_plan_change_conflicts(
+    *,
+    current_plan_code: str,
+    current_status: str,
+    target_plan_code: str,
+    usage_counts: Dict[str, int],
+    target_limits: Dict[str, int],
+    target_entitlements: Dict[str, bool],
+    active_feature_usage: Dict[str, int],
+) -> Dict[str, Any]:
+    """Pure evaluator for paid-plan switch locks and downgrade quota/feature conflicts."""
+    curr_rank = PLAN_RANK.get(current_plan_code, 0)
+    targ_rank = PLAN_RANK.get(target_plan_code, 0)
+    if target_plan_code == current_plan_code:
+        direction: Literal["upgrade", "downgrade", "same"] = "same"
+    elif targ_rank > curr_rank:
+        direction = "upgrade"
+    else:
+        direction = "downgrade"
+
+    blocked_by_active_paid_plan = (
+        current_plan_code != "free"
+        and current_status in ACTIVE_SUBSCRIPTION_STATUSES
+        and target_plan_code != current_plan_code
+    )
+
+    quota_conflicts: List[Dict[str, str]] = []
+    quota_labels = {
+        "storefronts": "Storefronts",
+        "products": "Products",
+        "team_members": "Team members",
+    }
+    for resource, label in quota_labels.items():
+        used = int(usage_counts.get(resource, 0))
+        limit = int(target_limits.get(resource, -1))
+        if limit >= 0 and used > limit:
+            quota_conflicts.append(
+                {
+                    "kind": "quota",
+                    "code": resource,
+                    "label": label,
+                    "detail": f"You currently use {used} {label.lower()}, but the target plan allows {limit}.",
+                }
+            )
+
+    feature_conflicts: List[Dict[str, str]] = []
+    feature_usage_messages = {
+        "custom_domains": lambda n: f"{n} storefront(s) have a custom domain configured. Remove custom domains before downgrading.",
+        "custom_seo": lambda n: f"{n} storefront(s) use custom SEO metadata. Clear SEO fields before downgrading.",
+        "promotions_coupons": lambda n: f"{n} active coupon code(s) exist. Deactivate coupons before downgrading.",
+        "promotions_referrals": lambda n: f"{n} active referral code(s) exist. Deactivate referral codes before downgrading.",
+        "mailing_list": lambda n: f"{n} mailing list subscriber(s) exist on your storefronts.",
+        "custom_pages": lambda n: f"{n} storefront(s) have multiple custom pages published in Studio.",
+    }
+    for feat_code, count in active_feature_usage.items():
+        if int(count or 0) > 0 and not target_entitlements.get(feat_code, False):
+            defn = FEATURE_REGISTRY.get(feat_code)  # type: ignore[arg-type]
+            msg_fn = feature_usage_messages.get(feat_code)
+            detail = (
+                msg_fn(int(count))
+                if msg_fn
+                else f"Active usage ({count}) of {defn.label if defn else feat_code} is not supported on the target plan."
+            )
+            feature_conflicts.append(
+                {
+                    "kind": "feature",
+                    "code": feat_code,
+                    "label": defn.label if defn else feat_code,
+                    "detail": detail,
+                }
+            )
+
+    has_warnings = len(quota_conflicts) > 0 or len(feature_conflicts) > 0
+    allowed = direction != "same" and not blocked_by_active_paid_plan
+
+    if direction == "same":
+        summary = "You are already on this plan."
+    elif blocked_by_active_paid_plan:
+        summary = (
+            "Switching plans is disabled while you have an active paid subscription. "
+            "Cancel your current subscription or wait for the billing period to end first."
+        )
+    elif has_warnings:
+        summary = (
+            f"Downgrade allowed with {len(quota_conflicts) + len(feature_conflicts)} warning(s). "
+            "At the end of your billing cycle, downgraded features (such as coupons and referrals) "
+            "will become read-only in your dashboard and stop working on your storefronts."
+        )
+    else:
+        summary = "Eligible to switch to this plan."
+
+    return {
+        "current_plan_code": current_plan_code,
+        "target_plan_code": target_plan_code,
+        "direction": direction,
+        "allowed": allowed,
+        "blocked_by_active_paid_plan": blocked_by_active_paid_plan,
+        "has_warnings": has_warnings,
+        "quota_conflicts": quota_conflicts,
+        "feature_conflicts": feature_conflicts,
+        "summary": summary,
+    }
+
+
+async def _count_active_feature_usage(
+    db: AsyncSession, tenant_id: str
+) -> Dict[str, int]:
+    usage: Dict[str, int] = {
+        "custom_domains": 0,
+        "custom_seo": 0,
+        "promotions_coupons": 0,
+        "promotions_referrals": 0,
+        "mailing_list": 0,
+        "custom_pages": 0,
+    }
+    try:
+        sf_counts = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        COUNT(*) FILTER (WHERE NULLIF(trim(COALESCE(domain, '')), '') IS NOT NULL)::int AS custom_domains,
+                        COUNT(*) FILTER (
+                            WHERE NULLIF(trim(COALESCE(meta_title, '')), '') IS NOT NULL
+                               OR NULLIF(trim(COALESCE(meta_description, '')), '') IS NOT NULL
+                               OR NULLIF(trim(COALESCE(og_image, '')), '') IS NOT NULL
+                               OR NULLIF(trim(COALESCE(favicon, '')), '') IS NOT NULL
+                        )::int AS custom_seo,
+                        COUNT(*) FILTER (
+                            WHERE jsonb_typeof(design_config->'pages') = 'array'
+                              AND (
+                                SELECT COUNT(*)
+                                FROM jsonb_array_elements(design_config->'pages') p
+                                WHERE p->>'kind' = 'custom'
+                              ) > 1
+                        )::int AS custom_pages
+                    FROM storefronts
+                    WHERE tenant_id = CAST(:tenant_id AS uuid)
+                      AND status != 'deleted'
+                      AND deleted_at IS NULL
+                    """
+                ),
+                {"tenant_id": tenant_id},
+            )
+        ).mappings().first()
+        if sf_counts:
+            usage["custom_domains"] = int(sf_counts["custom_domains"] or 0)
+            usage["custom_seo"] = int(sf_counts["custom_seo"] or 0)
+            usage["custom_pages"] = int(sf_counts["custom_pages"] or 0)
+    except Exception:
+        pass
+
+    for key, query_sql in (
+        (
+            "promotions_coupons",
+            "SELECT COUNT(*)::int FROM coupons WHERE tenant_id = CAST(:tenant_id AS uuid) AND is_active = TRUE",
+        ),
+        (
+            "promotions_referrals",
+            "SELECT COUNT(*)::int FROM referral_codes WHERE tenant_id = CAST(:tenant_id AS uuid) AND is_active = TRUE",
+        ),
+        (
+            "mailing_list",
+            """
+            SELECT COUNT(*)::int FROM mailing_list_subscribers m
+            INNER JOIN storefronts sf ON sf.id = m.storefront_id
+            WHERE sf.tenant_id = CAST(:tenant_id AS uuid)
+            """,
+        ),
+    ):
+        try:
+            usage[key] = int(
+                (await db.execute(text(query_sql), {"tenant_id": tenant_id})).scalar_one()
+                or 0
+            )
+        except Exception:
+            pass
+    return usage
+
+
+async def check_plan_change_service(
+    db: AsyncSession, tenant_id: str, target_plan_code: str
+) -> PlanChangeCheckOut:
+    sub = await get_tenant_subscription_service(db, tenant_id)
+    target_row = (
+        await db.execute(GET_PLAN_QUERY, {"plan_code": target_plan_code})
+    ).mappings().first()
+    if not target_row:
+        raise NotFoundError(f"Subscription plan '{target_plan_code}' not found")
+
+    global_flags, overrides, beta_flags = await _load_feature_controls(db, tenant_id)
+    target_feature_codes = _parse_plan_entitlement_codes(target_row)
+    target_entitlements = resolve_entitlements(
+        target_plan_code,
+        status="active",
+        overrides=overrides,
+        global_flags=global_flags,
+        plan_feature_codes=target_feature_codes,
+        beta_flags=beta_flags,
+        tenant_id=str(tenant_id),
+    )
+
+    active_feature_usage = await _count_active_feature_usage(db, tenant_id)
+    result = evaluate_plan_change_conflicts(
+        current_plan_code=sub.plan_code,
+        current_status=sub.status,
+        target_plan_code=target_plan_code,
+        usage_counts={
+            "storefronts": sub.usage.storefronts.used,
+            "products": sub.usage.products.used,
+            "team_members": sub.usage.team_members.used,
+        },
+        target_limits={
+            "storefronts": int(target_row["max_storefronts"]),
+            "products": int(target_row["max_products"]),
+            "team_members": int(target_row["max_team_members"]),
+        },
+        target_entitlements=target_entitlements,
+        active_feature_usage=active_feature_usage,
+    )
+    return PlanChangeCheckOut(
+        current_plan_code=result["current_plan_code"],
+        target_plan_code=result["target_plan_code"],
+        direction=result["direction"],
+        allowed=result["allowed"],
+        blocked_by_active_paid_plan=result["blocked_by_active_paid_plan"],
+        has_warnings=result["has_warnings"],
+        quota_conflicts=[PlanConflictOut(**c) for c in result["quota_conflicts"]],
+        feature_conflicts=[PlanConflictOut(**c) for c in result["feature_conflicts"]],
+        summary=result["summary"],
+    )
+
+
 async def initialize_subscription_checkout_service(
     db: AsyncSession,
     *,
@@ -417,6 +655,10 @@ async def initialize_subscription_checkout_service(
     plan_row = plan_result.mappings().first()
     if not plan_row:
         raise NotFoundError(f"Subscription plan '{plan_code}' not found")
+
+    change_check = await check_plan_change_service(db, tenant_id, plan_code)
+    if not change_check.allowed:
+        raise ValidationError(change_check.summary)
 
     reference = f"SUB-{str(tenant_id).replace('-', '')[:8].upper()}-{secrets.token_hex(4).upper()}"
 
