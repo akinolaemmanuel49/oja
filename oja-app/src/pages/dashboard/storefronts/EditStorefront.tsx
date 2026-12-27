@@ -489,6 +489,16 @@ function EditStorefrontForm({ storefront }: { storefront: Storefront }) {
               </TabsTrigger>
             </TabsList>
           </Tabs>
+          <div className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navigate("/channels")}
+            >
+              Customize Order &amp; Status Emails
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           {tab === "payments" ? (
