@@ -14,7 +14,9 @@ from src.core.email import (
 )
 from src.payments.fees import calculate_paystack_fee_ngn
 from src.storefronts.checklist import evaluate_checklist_items
+from src.storefronts.service import apply_plan_entitlements_to_public_storefront
 from src.subscriptions.entitlements import resolve_entitlements
+from src.subscriptions.service import evaluate_plan_change_conflicts
 
 
 class PlatformAdminAndEmailsTests(unittest.TestCase):
@@ -252,6 +254,83 @@ class PlatformAdminAndEmailsTests(unittest.TestCase):
         self.assertTrue(ready["ready_to_publish"])
         self.assertEqual(ready["critical_failures"], [])
         self.assertEqual(ready["non_critical_failures"], [])
+
+    def test_plan_change_paid_lock_and_downgrade_conflicts(self) -> None:
+        # 1. Switching from an active paid plan is blocked
+        paid_switch = evaluate_plan_change_conflicts(
+            current_plan_code="growth",
+            current_status="active",
+            target_plan_code="enterprise",
+            usage_counts={"storefronts": 1, "products": 10, "team_members": 1},
+            target_limits={"storefronts": -1, "products": -1, "team_members": -1},
+            target_entitlements=resolve_entitlements("enterprise"),
+            active_feature_usage={},
+        )
+        self.assertFalse(paid_switch["allowed"])
+        self.assertTrue(paid_switch["blocked_by_active_paid_plan"])
+        self.assertEqual(paid_switch["direction"], "upgrade")
+
+        # 2. Downgrade with quota and active feature conflicts is allowed with warnings
+        downgrade_warned = evaluate_plan_change_conflicts(
+            current_plan_code="enterprise",
+            current_status="canceled",
+            target_plan_code="free",
+            usage_counts={"storefronts": 3, "products": 30, "team_members": 1},
+            target_limits={"storefronts": 1, "products": 25, "team_members": 2},
+            target_entitlements=resolve_entitlements("free"),
+            active_feature_usage={"custom_domains": 1, "promotions_coupons": 2},
+        )
+        self.assertTrue(downgrade_warned["allowed"])
+        self.assertTrue(downgrade_warned["has_warnings"])
+        self.assertFalse(downgrade_warned["blocked_by_active_paid_plan"])
+        self.assertEqual(len(downgrade_warned["quota_conflicts"]), 2)
+        self.assertEqual(len(downgrade_warned["feature_conflicts"]), 2)
+
+        # 3. Clean upgrade from free is allowed
+        free_upgrade = evaluate_plan_change_conflicts(
+            current_plan_code="free",
+            current_status="active",
+            target_plan_code="growth",
+            usage_counts={"storefronts": 1, "products": 10, "team_members": 1},
+            target_limits={"storefronts": 5, "products": 500, "team_members": 10},
+            target_entitlements=resolve_entitlements("growth"),
+            active_feature_usage={},
+        )
+        self.assertTrue(free_upgrade["allowed"])
+        self.assertEqual(free_upgrade["direction"], "upgrade")
+
+    def test_public_storefront_runtime_degrades_with_plan(self) -> None:
+        raw_sf = {
+            "id": "sf-1",
+            "domain": "shop.example.com",
+            "meta_title": "Custom SEO Title",
+            "meta_description": "Custom Desc",
+            "og_image": "https://img.example.com/og.png",
+            "favicon": "https://img.example.com/fav.ico",
+            "design_config": {
+                "pages": [
+                    {"id": "p1", "kind": "home"},
+                    {"id": "p2", "kind": "custom"},
+                    {"id": "p3", "kind": "custom"},
+                ]
+            },
+        }
+        degraded = apply_plan_entitlements_to_public_storefront(
+            raw_sf, resolve_entitlements("free")
+        )
+        self.assertFalse(degraded["promotions_coupons_enabled"])
+        self.assertFalse(degraded["promotions_referrals_enabled"])
+        self.assertIsNone(degraded["meta_title"])
+        self.assertIsNone(degraded["domain"])
+        self.assertEqual(len(degraded["design_config"]["pages"]), 2)
+
+        full = apply_plan_entitlements_to_public_storefront(
+            raw_sf, resolve_entitlements("enterprise")
+        )
+        self.assertTrue(full["promotions_coupons_enabled"])
+        self.assertEqual(full["meta_title"], "Custom SEO Title")
+        self.assertEqual(full["domain"], "shop.example.com")
+        self.assertEqual(len(full["design_config"]["pages"]), 3)
 
 
 if __name__ == "__main__":

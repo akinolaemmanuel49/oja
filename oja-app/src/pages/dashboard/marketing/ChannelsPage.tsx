@@ -149,7 +149,6 @@ export default function ChannelsPage() {
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
     queryFn: fetchStorefronts,
-    enabled: canUseChannels,
   });
   const storefronts = useMemo(() => storefrontsData?.data ?? [], [storefrontsData]);
   const effectiveConfigStoreId = configStoreId || storefronts[0]?.id || "";
@@ -158,13 +157,12 @@ export default function ChannelsPage() {
     queryKey: ["channel-campaigns", storefrontFilter],
     queryFn: () =>
       fetchCampaigns(storefrontFilter === "all" ? undefined : storefrontFilter),
-    enabled: canUseChannels,
   });
 
   const configsQuery = useQuery({
     queryKey: ["channel-configs", effectiveConfigStoreId],
     queryFn: () => fetchChannelConfigs(effectiveConfigStoreId),
-    enabled: canUseChannels && Boolean(effectiveConfigStoreId),
+    enabled: Boolean(effectiveConfigStoreId),
   });
 
   const emailTemplateQuery = useQuery({
@@ -173,7 +171,6 @@ export default function ChannelsPage() {
       fetchEmailTemplate(
         storefrontFilter === "all" ? undefined : storefrontFilter,
       ),
-    enabled: canUseChannels,
   });
 
   const subscribersQuery = useQuery({
@@ -182,7 +179,6 @@ export default function ChannelsPage() {
       fetchMailingSubscribers({
         storefrontId: storefrontFilter === "all" ? undefined : storefrontFilter,
       }),
-    enabled: canUseChannels,
   });
 
   const dispatchMutation = useMutation({
@@ -333,8 +329,13 @@ export default function ChannelsPage() {
         )}
       </div>
 
-      <FeatureGate feature="mailing_list">
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+      {!canUseChannels && (
+        <FeatureGate feature="mailing_list" mode="inline">
+          <></>
+        </FeatureGate>
+      )}
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <TabsList>
               <TabsTrigger value="campaigns">
@@ -424,7 +425,7 @@ export default function ChannelsPage() {
                           {c.status === "draft" && (
                             <Button
                               size="xs"
-                              disabled={dispatchMutation.isPending}
+                              disabled={!canUseChannels || dispatchMutation.isPending}
                               onClick={() => dispatchMutation.mutate(c.id)}
                             >
                               <Send className="mr-1 h-3 w-3" /> Dispatch
@@ -495,18 +496,20 @@ export default function ChannelsPage() {
           </TabsContent>
 
           <TabsContent value="transactional" className="space-y-4">
-            <TransactionalEmailEditor
-              key={`${storefrontFilter}-${emailTemplateQuery.data?.updated_at ?? "new"}`}
-              storefronts={storefronts.map((sf) => ({ id: sf.id, name: sf.name }))}
-              selectedStorefrontId={storefrontFilter}
-              onSelectStorefrontId={setStorefrontFilter}
-              emailTemplate={emailTemplateQuery.data}
-              onSaved={() => {
-                void queryClient.invalidateQueries({
-                  queryKey: ["email-template"],
-                });
-              }}
-            />
+            <div className={!canUseChannels ? "pointer-events-none opacity-80" : ""}>
+              <TransactionalEmailEditor
+                key={`${storefrontFilter}-${emailTemplateQuery.data?.updated_at ?? "new"}`}
+                storefronts={storefronts.map((sf) => ({ id: sf.id, name: sf.name }))}
+                selectedStorefrontId={storefrontFilter}
+                onSelectStorefrontId={setStorefrontFilter}
+                emailTemplate={emailTemplateQuery.data}
+                onSaved={() => {
+                  void queryClient.invalidateQueries({
+                    queryKey: ["email-template"],
+                  });
+                }}
+              />
+            </div>
           </TabsContent>
 
           <TabsContent value="connected" className="space-y-4">
@@ -643,7 +646,9 @@ export default function ChannelsPage() {
                               size="sm"
                               variant="outline"
                               disabled={
-                                !handleValue.trim() || savingChannels.has(meta.type)
+                                !canUseChannels ||
+                                !handleValue.trim() ||
+                                savingChannels.has(meta.type)
                               }
                               onClick={() =>
                                 void handleSaveChannel({
@@ -899,9 +904,8 @@ export default function ChannelsPage() {
             </Card>
           </TabsContent>
         </Tabs>
-      </FeatureGate>
 
-      {studioMode && (
+      {studioMode && canUseChannels && (
         <EmailCampaignStudio
           key={`${studioMode}-${storefrontFilter}`}
           mode={studioMode}

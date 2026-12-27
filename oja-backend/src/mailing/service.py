@@ -82,6 +82,18 @@ async def subscribe_service(
     sf = (await db.execute(GET_STOREFRONT_TENANT, {"storefront_id": storefront_id})).mappings().first()
     if not sf:
         raise ValueError("Storefront not found")
+    try:
+        from src.subscriptions.service import get_tenant_subscription_service
+
+        sub = await get_tenant_subscription_service(db, str(sf["tenant_id"]))
+        if not sub.entitlements.get("mailing_list", False):
+            raise PermissionError(
+                "Newsletter subscriptions are not available on this store's current plan."
+            )
+    except PermissionError:
+        raise
+    except Exception:
+        pass
     res = await db.execute(
         UPSERT_SUBSCRIBER,
         {

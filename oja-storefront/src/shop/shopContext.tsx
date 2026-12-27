@@ -23,6 +23,10 @@ import type { ShopProviderProps } from "./types";
 
 export function ShopProvider({ storefrontSlug, children }: ShopProviderProps) {
   const [storefrontId, setStorefrontId] = useState<string | null>(null);
+  const [promotionsEnabled, setPromotionsEnabled] = useState({
+    coupons: true,
+    referrals: true,
+  });
   const [deviceId] = useState<string>(() => getDeviceId());
   const [cart, setCart] = useState<ShopContextValue["cart"]>(null);
   const [cartLoading, setCartLoading] = useState(true);
@@ -35,10 +39,16 @@ export function ShopProvider({ storefrontSlug, children }: ShopProviderProps) {
 
   const resolveStorefrontId = useCallback(async () => {
     try {
-      const { data } = await apiClient.get<{ id: string }>(
-        `/storefronts/resolve/${storefrontSlug}`,
-      );
+      const { data } = await apiClient.get<{
+        id: string;
+        promotions_coupons_enabled?: boolean;
+        promotions_referrals_enabled?: boolean;
+      }>(`/storefronts/resolve/${storefrontSlug}`);
       setStorefrontId(data.id);
+      setPromotionsEnabled({
+        coupons: data.promotions_coupons_enabled ?? true,
+        referrals: data.promotions_referrals_enabled ?? true,
+      });
       return data.id;
     } catch {
       setStorefrontId(null);
@@ -242,6 +252,7 @@ export function ShopProvider({ storefrontSlug, children }: ShopProviderProps) {
 
   const value: ShopContextValue = {
     storefrontId,
+    promotionsEnabled,
     deviceId,
     cart,
     cartLoading,
