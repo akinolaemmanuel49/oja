@@ -47,9 +47,7 @@ import {
   type ChannelType,
 } from "@/api/channels/channels";
 import { EmailCampaignStudio } from "./email-studio/EmailCampaignStudio";
-import { TransactionalEmailEditor } from "./email-studio/TransactionalEmailEditor";
 import { hydrateTemplateConfig } from "./email-studio/types";
-import { PaginationBar } from "@/components/ui/PaginationBar";
 import { fetchMailingSubscribers } from "@/api/marketing/fetchMailingSubscribers";
 import { fetchStorefronts } from "@/api/storefronts/fetchStorefronts";
 import { FeatureGate } from "@/components/billing/FeatureGate";
@@ -141,10 +139,6 @@ export default function ChannelsPage() {
   // Audience state
   const [searchInput, setSearchInput] = useState("");
   const [subStatus, setSubStatus] = useState("all");
-  const [campaignPage, setCampaignPage] = useState(1);
-  const [campaignPageSize, setCampaignPageSize] = useState(10);
-  const [audiencePage, setAudiencePage] = useState(1);
-  const [audiencePageSize, setAudiencePageSize] = useState(20);
 
   const { data: storefrontsData } = useQuery({
     queryKey: ["storefronts", 1, 100],
@@ -250,33 +244,6 @@ export default function ChannelsPage() {
     });
   }, [subscribersQuery.data, searchInput, subStatus]);
 
-  const campaigns = useMemo(() => campaignsQuery.data ?? [], [campaignsQuery.data]);
-  const safeCampaignPage = Math.min(
-    campaignPage,
-    Math.max(1, Math.ceil(campaigns.length / campaignPageSize)),
-  );
-  const pagedCampaigns = useMemo(
-    () =>
-      campaigns.slice(
-        (safeCampaignPage - 1) * campaignPageSize,
-        safeCampaignPage * campaignPageSize,
-      ),
-    [campaigns, safeCampaignPage, campaignPageSize],
-  );
-
-  const safeAudiencePage = Math.min(
-    audiencePage,
-    Math.max(1, Math.ceil(subscribers.length / audiencePageSize)),
-  );
-  const pagedSubscribers = useMemo(
-    () =>
-      subscribers.slice(
-        (safeAudiencePage - 1) * audiencePageSize,
-        safeAudiencePage * audiencePageSize,
-      ),
-    [subscribers, safeAudiencePage, audiencePageSize],
-  );
-
   const exportCsv = () => {
     const header = ["Email", "First name", "Last name", "Status", "Source", "Subscribed at"];
     const rows = subscribers.map((s) => [
@@ -340,9 +307,6 @@ export default function ChannelsPage() {
               <TabsTrigger value="campaigns">
                 <Send className="mr-1.5 h-3.5 w-3.5" /> Campaigns
               </TabsTrigger>
-              <TabsTrigger value="transactional">
-                <Mail className="mr-1.5 h-3.5 w-3.5" /> Order Emails
-              </TabsTrigger>
               <TabsTrigger value="connected">
                 <MessageCircle className="mr-1.5 h-3.5 w-3.5" /> Connected Channels
               </TabsTrigger>
@@ -379,7 +343,7 @@ export default function ChannelsPage() {
               </Card>
             ) : (
               <div className="space-y-3">
-                {pagedCampaigns.map((c) => (
+                {(campaignsQuery.data ?? []).map((c) => (
                   <Card key={c.id}>
                     <CardContent className="space-y-3 py-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -483,30 +447,8 @@ export default function ChannelsPage() {
                     </CardContent>
                   </Card>
                 ))}
-                <PaginationBar
-                  page={safeCampaignPage}
-                  pageSize={campaignPageSize}
-                  total={campaigns.length}
-                  onPageChange={setCampaignPage}
-                  onPageSizeChange={setCampaignPageSize}
-                />
               </div>
             )}
-          </TabsContent>
-
-          <TabsContent value="transactional" className="space-y-4">
-            <TransactionalEmailEditor
-              key={`${storefrontFilter}-${emailTemplateQuery.data?.updated_at ?? "new"}`}
-              storefronts={storefronts.map((sf) => ({ id: sf.id, name: sf.name }))}
-              selectedStorefrontId={storefrontFilter}
-              onSelectStorefrontId={setStorefrontFilter}
-              emailTemplate={emailTemplateQuery.data}
-              onSaved={() => {
-                void queryClient.invalidateQueries({
-                  queryKey: ["email-template"],
-                });
-              }}
-            />
           </TabsContent>
 
           <TabsContent value="connected" className="space-y-4">
@@ -861,7 +803,7 @@ export default function ChannelsPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {pagedSubscribers.map((item) => (
+                        {subscribers.map((item) => (
                           <tr key={item.id} className="border-b last:border-0">
                             <td className="py-3 font-medium">{item.email}</td>
                             <td className="py-3 text-muted-foreground">
@@ -886,13 +828,6 @@ export default function ChannelsPage() {
                         ))}
                       </tbody>
                     </table>
-                    <PaginationBar
-                      page={safeAudiencePage}
-                      pageSize={audiencePageSize}
-                      total={subscribers.length}
-                      onPageChange={setAudiencePage}
-                      onPageSizeChange={setAudiencePageSize}
-                    />
                   </div>
                 )}
               </CardContent>

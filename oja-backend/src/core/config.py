@@ -11,10 +11,8 @@ DEFAULT_ALLOWED_ORIGINS: List[str] = [
     "http://*.localhost:5173",
     "http://localhost:5174",
     "http://*.localhost:5174",
-    "http://localhost:5175",
     "http://127.0.0.1:5173",
     "http://127.0.0.1:5174",
-    "http://127.0.0.1:5175",
 ]
 
 
@@ -162,16 +160,6 @@ class Settings(BaseSettings):
     FRONTEND_STOREFRONT_URL: str = Field(
         description="Storefront base URL",
         default="http://localhost:5174",
-    )
-
-    # Platform Admin bootstrap credentials
-    PLATFORM_ADMIN_EMAIL: str = Field(
-        description="Default platform admin email seeded on startup",
-        default="biteatertest@gmail.com",
-    )
-    PLATFORM_ADMIN_PASSWORD: str = Field(
-        description="Default platform admin password seeded on startup",
-        default="password",
     )
 
     @property

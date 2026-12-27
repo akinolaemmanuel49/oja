@@ -61,34 +61,19 @@ GET_CART_ITEMS_FOR_ORDER_QUERY = text("""
 
 INSERT_ORDER_QUERY = text("""
     INSERT INTO orders (
-        tenant_id, storefront_id, customer_id, platform_customer_id,
-        order_number, status,
+        tenant_id, storefront_id, customer_id, order_number, status,
         subtotal, shipping_fee, total, currency, payment_gateway,
         payment_reference, customer_email, customer_name, discount_amount,
         discount_code, discount_type, referral_code, created_at, updated_at
     )
     VALUES (
-        :tenant_id, :storefront_id, :customer_id, :platform_customer_id,
-        :order_number, :status,
+        :tenant_id, :storefront_id, :customer_id, :order_number, :status,
         :subtotal, :shipping_fee, :total, :currency, :payment_gateway,
         :payment_reference, :customer_email, :customer_name, :discount_amount,
         :discount_code, :discount_type, :referral_code, NOW(), NOW()
     )
     RETURNING id, order_number, status, subtotal, shipping_fee, total, currency,
               customer_email, created_at
-""")
-
-FIND_PLATFORM_CUSTOMER_BY_EMAIL = text("""
-    SELECT id FROM platform_customers WHERE lower(email) = lower(:email) LIMIT 1
-""")
-
-GET_STOREFRONT_EMAIL_TEMPLATE_QUERY = text("""
-    SELECT header_json, footer_json, theme_json, transactional_json
-    FROM email_templates
-    WHERE tenant_id = :tenant_id
-      AND (storefront_id = :storefront_id OR storefront_id IS NULL)
-    ORDER BY (storefront_id IS NOT NULL) DESC
-    LIMIT 1
 """)
 
 INSERT_ORDER_ITEM_QUERY = text("""
@@ -108,14 +93,14 @@ DELETE_CART_ITEMS_QUERY = text("DELETE FROM cart_items WHERE cart_id = :cart_id"
 DELETE_CART_QUERY = text("DELETE FROM carts WHERE id = :cart_id")
 
 GET_STOREFRONT_NAME_QUERY = text("""
-    SELECT name, tenant_id FROM storefronts WHERE id = :storefront_id LIMIT 1
+    SELECT name FROM storefronts WHERE id = :storefront_id LIMIT 1
 """)
 
 MARK_ORDER_PAID_QUERY = text("""
     UPDATE orders
     SET status = 'paid', updated_at = NOW()
     WHERE payment_reference = :reference AND status = 'pending'
-    RETURNING id, order_number, customer_email, currency, total, storefront_id, tenant_id
+    RETURNING id, order_number, customer_email, currency, total, storefront_id
 """)
 
 GET_ORDER_BY_REFERENCE_QUERY = text("""
@@ -160,18 +145,14 @@ LIST_ORDERS_QUERY = text("""
 """)
 
 LIST_PLATFORM_ORDERS_QUERY = text("""
-    SELECT DISTINCT ON (o.id)
-           o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
-           o.currency, o.discount_amount, o.discount_code, o.created_at,
-           sf.slug AS storefront_slug, sf.name AS storefront_name
+    SELECT o.id, o.order_number, o.status, o.subtotal, o.shipping_fee, o.total,
+           o.currency, o.discount_amount, o.discount_code, o.created_at, sf.slug AS storefront_slug,
+           sf.name AS storefront_name
     FROM orders o
+    INNER JOIN customers c ON c.id = o.customer_id
     INNER JOIN storefronts sf ON sf.id = o.storefront_id
-    LEFT JOIN customers c ON c.id = o.customer_id
-    LEFT JOIN platform_customers pc ON pc.id = CAST(:platform_id AS uuid)
-    WHERE o.platform_customer_id = CAST(:platform_id AS uuid)
-       OR c.platform_id = CAST(:platform_id AS uuid)
-       OR (pc.email IS NOT NULL AND lower(o.customer_email) = lower(pc.email))
-    ORDER BY o.id, o.created_at DESC
+    WHERE c.platform_id = :platform_id
+    ORDER BY o.created_at DESC
 """)
 
 LIST_TENANT_ORDERS_QUERY = text("""
@@ -428,18 +409,12 @@ async def checkout_service(
         raise RuntimeError(f"Payment could not be initialized: {exc}") from exc
 
     try:
-        pc_row = (
-            await db.execute(
-                FIND_PLATFORM_CUSTOMER_BY_EMAIL, {"email": email}
-            )
-        ).mappings().first()
         order_result = await db.execute(
             INSERT_ORDER_QUERY,
             {
                 "tenant_id": storefront["tenant_id"],
                 "storefront_id": storefront_id,
                 "customer_id": customer_id,
-                "platform_customer_id": pc_row["id"] if pc_row else None,
                 "order_number": order_number,
                 "status": "pending",
                 "subtotal": subtotal,
@@ -610,7 +585,6 @@ async def verify_order_service(
         await db.commit()
         try:
             storefront_name = None
-            template_row = None
             if order_row["storefront_id"]:
                 name_result = await db.execute(
                     GET_STOREFRONT_NAME_QUERY,
@@ -619,35 +593,11 @@ async def verify_order_service(
                 name_row = name_result.mappings().first()
                 if name_row:
                     storefront_name = name_row["name"]
-                    tpl_res = await db.execute(
-                        GET_STOREFRONT_EMAIL_TEMPLATE_QUERY,
-                        {
-                            "tenant_id": name_row["tenant_id"],
-                            "storefront_id": order_row["storefront_id"],
-                        },
-                    )
-                    tpl_m = tpl_res.mappings().first()
-                    if tpl_m:
-                        template_row = dict(tpl_m)
-            items_res = await db.execute(
-                GET_ORDER_ITEMS_QUERY, {"order_id": order_row["id"]}
-            )
-            email_items = [
-                {
-                    "product_name": it["product_name"],
-                    "variant_label": it["variant_label"],
-                    "quantity": it["quantity"],
-                    "subtotal": f"{order_row['currency']} {it['subtotal']}",
-                }
-                for it in items_res.mappings()
-            ]
             send_order_confirmation_email(
                 order_row["customer_email"],
                 store_name=storefront_name or "Oja",
                 order_number=order_row["order_number"],
                 total=f"{order_row['currency']} {order_row['total']}",
-                items=email_items,
-                template_row=template_row,
             )
         except RuntimeError:
             pass  # email failure should not break the confirmation
@@ -690,7 +640,6 @@ async def list_customer_orders_service(
         )
         order["items"] = [dict(i) for i in items_result.mappings()]
         orders.append(order)
-    orders.sort(key=lambda o: o["created_at"], reverse=True)
     return orders
 
 
@@ -709,7 +658,6 @@ async def list_platform_orders_service(
         )
         order["items"] = [dict(i) for i in items_result.mappings()]
         orders.append(order)
-    orders.sort(key=lambda o: o["created_at"], reverse=True)
     return orders
 
 
@@ -800,39 +748,12 @@ async def update_order_status_service(
 
     if status != current_status and updated.get("customer_email"):
         try:
-            template_row = None
-            if updated.get("storefront_id"):
-                tpl_res = await db.execute(
-                    GET_STOREFRONT_EMAIL_TEMPLATE_QUERY,
-                    {
-                        "tenant_id": tenant_id,
-                        "storefront_id": updated["storefront_id"],
-                    },
-                )
-                tpl_m = tpl_res.mappings().first()
-                if tpl_m:
-                    template_row = dict(tpl_m)
-            items_res = await db.execute(
-                GET_ORDER_ITEMS_QUERY, {"order_id": order_id}
-            )
-            email_items = [
-                {
-                    "product_name": it["product_name"],
-                    "variant_label": it["variant_label"],
-                    "quantity": it["quantity"],
-                    "subtotal": f"{updated['currency']} {it['subtotal']}",
-                }
-                for it in items_res.mappings()
-            ]
             send_order_status_email(
                 updated["customer_email"],
                 store_name=updated.get("storefront_name") or "Oja",
                 order_number=updated["order_number"],
                 status=status,
                 note=note,
-                total=f"{updated['currency']} {updated['total']}",
-                items=email_items,
-                template_row=template_row,
             )
         except RuntimeError:
             pass  # email failure should not break the status update

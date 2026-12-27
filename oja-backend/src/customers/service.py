@@ -215,27 +215,6 @@ async def verify_login_code_service(
             },
         )
         customer = dict(linked.mappings().first())
-        # Auto-link any other storefront customer profiles & historical guest orders matching this email
-        await db.execute(
-            text(
-                """
-                UPDATE customers
-                SET platform_id = :platform_id, updated_at = NOW()
-                WHERE lower(email) = lower(:email) AND platform_id IS NULL
-                """
-            ),
-            {"platform_id": platform_row["id"], "email": email},
-        )
-        await db.execute(
-            text(
-                """
-                UPDATE orders
-                SET platform_customer_id = :platform_id, updated_at = NOW()
-                WHERE lower(customer_email) = lower(:email) AND platform_customer_id IS NULL
-                """
-            ),
-            {"platform_id": platform_row["id"], "email": email},
-        )
         platform = {k: platform_row[k] for k in ("id", "email", "first_name", "last_name", "phone")}
 
     await db.commit()

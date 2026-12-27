@@ -7,17 +7,16 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { fetchUsers } from "@/api/users/fetchUsers";
 import type { User } from "@/types/user";
 import { AppHref } from "@/routes/constants";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { AppLoader } from "@/components/loaders/AppLoader";
-import { PaginationBar } from "@/components/ui/PaginationBar";
 import { FadeUp } from "@oja/motion-design";
 import { motion } from "motion/react";
 
 export default function UserList() {
   const navigate = useNavigate();
   const { can } = usePermissions();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const page = 1;
+  const pageSize = 20;
 
   const {
     data: paginatedResponse,
@@ -141,13 +140,6 @@ export default function UserList() {
                     ))}
                   </tbody>
                 </table>
-                <PaginationBar
-                  page={page}
-                  pageSize={pageSize}
-                  total={totalUserCount}
-                  onPageChange={setPage}
-                  onPageSizeChange={setPageSize}
-                />
               </div>
             ) : (
               <div className="text-center py-12">

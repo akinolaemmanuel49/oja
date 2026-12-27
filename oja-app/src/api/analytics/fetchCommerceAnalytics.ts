@@ -15,17 +15,7 @@ export interface CommerceAnalytics {
     units_sold: number;
     revenue: number;
   }>;
-  most_viewed: Array<{
-    product_id: string;
-    name?: string | null;
-    main_image_url?: string | null;
-    product_type?: string | null;
-    base_price?: number | null;
-    min_price?: number | null;
-    max_price?: number | null;
-    variant_count?: number | null;
-    views: number;
-  }>;
+  most_viewed: Array<{ product_id: string; views: number }>;
   recent_events: Array<{
     event_type: string;
     product_id?: string | null;

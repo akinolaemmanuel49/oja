@@ -6,11 +6,8 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.admin import admin_router
-from src.admin.auth import ensure_default_platform_admin
 from src.analytics.router import analytics_router
 from src.auth.router import auth_router
 from src.carts.router import cart_router
@@ -49,8 +46,6 @@ logger = logging.getLogger("oja.app")
 async def lifespan(app: FastAPI):
     async with engine.connect() as conn:
         await conn.execute(text("SELECT 1"))
-    async with AsyncSession(engine) as db:
-        await ensure_default_platform_admin(db)
     yield
     await engine.dispose()
 
@@ -197,8 +192,6 @@ app.include_router(payment_router, dependencies=[Depends(get_db)])
 app.include_router(subscriptions_router, dependencies=[Depends(get_db)])
 # Paystack webhook routes
 app.include_router(webhook_router, dependencies=[Depends(get_db)])
-# Platform Admin routes
-app.include_router(admin_router, dependencies=[Depends(get_db)])
 
 
 @app.get("/health")

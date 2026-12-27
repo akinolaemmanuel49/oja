@@ -5,9 +5,8 @@ In development (no RESEND_API_KEY configured) emails are not sent; the
 payload is logged to the console so flows can be exercised locally.
 """
 
-import html as html_lib
 import logging
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Optional
 
 import httpx
 
@@ -16,74 +15,6 @@ from src.core.config import settings
 logger = logging.getLogger("oja.email")
 
 RESEND_API_BASE = "https://api.resend.com/emails"
-
-TransactionalKind = Literal["order_confirmation", "order_status"]
-
-DEFAULT_SECTION_ORDER: List[str] = [
-    "heading",
-    "intro",
-    "summary",
-    "note",
-    "cta",
-    "outro",
-]
-
-DEFAULT_TRANSACTIONAL_CONFIG: Dict[str, Dict[str, Any]] = {
-    "order_confirmation": {
-        "subject": "Order {{order_number}} confirmed — {{store_name}}",
-        "heading": "Thank you for your order",
-        "introText": "We've received your payment and your order {{order_number}} at {{store_name}} is now confirmed.",
-        "outroText": "We'll send another update as soon as your items ship.",
-        "ctaLabel": "View your order",
-        "ctaUrl": "",
-        "accentColor": "#111827",
-        "showOrderSummary": True,
-        "showNote": True,
-        "showCtaButton": False,
-        "headingAlign": "left",
-        "introAlign": "left",
-        "summaryAlign": "left",
-        "ctaAlign": "left",
-        "outroAlign": "left",
-        "sectionOrder": list(DEFAULT_SECTION_ORDER),
-    },
-    "order_status": {
-        "subject": "Order {{order_number}} is now {{status_label}} — {{store_name}}",
-        "heading": "Order status update: {{status_label}}",
-        "introText": "Your order {{order_number}} at {{store_name}} has been updated to {{status_label}}.",
-        "outroText": "Reply to this email or reach out via the store Help widget if you have any questions.",
-        "ctaLabel": "Track order",
-        "ctaUrl": "",
-        "accentColor": "#111827",
-        "showOrderSummary": True,
-        "showNote": True,
-        "showCtaButton": False,
-        "headingAlign": "left",
-        "introAlign": "left",
-        "summaryAlign": "left",
-        "ctaAlign": "left",
-        "outroAlign": "left",
-        "sectionOrder": list(DEFAULT_SECTION_ORDER),
-    },
-}
-
-
-def _safe_align(val: Any) -> str:
-    return val if val in ("left", "center", "right") else "left"
-
-
-def _safe_url(val: Any) -> str:
-    raw = str(val or "").strip()
-    if raw.startswith(("http://", "https://", "mailto:")):
-        return html_lib.escape(raw, quote=True)
-    return ""
-
-
-def _interpolate_tokens(text_val: str, tokens: Dict[str, str]) -> str:
-    out = str(text_val or "")
-    for key, val in tokens.items():
-        out = out.replace(f"{{{{{key}}}}}", val)
-    return out
 
 
 def send_email(
@@ -94,8 +25,14 @@ def send_email(
 ) -> None:
     """
     Send a transaction email to a single recipient.
+
+    Args:
+        to: Recipient email address
+        subject: Email subject line
+        html: HTML body
+        text: Optional plain-text body
     """
-    payload: Dict[str, Any] = {
+    payload = {
         "from": settings.RESEND_FROM,
         "to": [to],
         "subject": subject,
@@ -105,6 +42,7 @@ def send_email(
         payload["text"] = text
 
     if not settings.RESEND_API_KEY or settings.RESEND_API_KEY == "N/A":
+        # Development fallback: log the email instead of sending.
         logger.warning(
             "RESEND_API_KEY not configured - email NOT sent. Payload: %s",
             payload,
@@ -127,260 +65,6 @@ def send_email(
         raise RuntimeError("Failed to send email") from exc
 
 
-def render_transactional_email_html(
-    kind: TransactionalKind,
-    *,
-    store_name: str,
-    order_number: str,
-    total: str,
-    status: Optional[str] = None,
-    note: Optional[str] = None,
-    items: Optional[List[Dict[str, Any]]] = None,
-    template_row: Optional[Dict[str, Any]] = None,
-) -> Tuple[str, str, str]:
-    """
-    Render a branded ọjà transactional email (inheriting storefront Email Studio
-    header/footer/theme + per-storefront alignment & section positioning).
-
-    Returns (subject, html, plain_text).
-    """
-    tpl = template_row or {}
-    theme = tpl.get("theme_json") if isinstance(tpl.get("theme_json"), dict) else {}
-    header = tpl.get("header_json") if isinstance(tpl.get("header_json"), dict) else {}
-    footer = tpl.get("footer_json") if isinstance(tpl.get("footer_json"), dict) else {}
-    trans_all = (
-        tpl.get("transactional_json")
-        if isinstance(tpl.get("transactional_json"), dict)
-        else {}
-    )
-    raw_cfg = trans_all.get(kind) if isinstance(trans_all.get(kind), dict) else {}
-    cfg: Dict[str, Any] = {**DEFAULT_TRANSACTIONAL_CONFIG[kind], **raw_cfg}
-
-    status_label = (status or "confirmed").replace("_", " ").capitalize()
-    tokens = {
-        "store_name": store_name,
-        "order_number": order_number,
-        "total": total,
-        "status_label": status_label,
-    }
-
-    subject = _interpolate_tokens(str(cfg.get("subject") or ""), tokens)
-    heading = _interpolate_tokens(str(cfg.get("heading") or ""), tokens)
-    intro_text = _interpolate_tokens(str(cfg.get("introText") or ""), tokens)
-    outro_text = _interpolate_tokens(str(cfg.get("outroText") or ""), tokens)
-    cta_label = _interpolate_tokens(str(cfg.get("ctaLabel") or "View Order"), tokens)
-    cta_url = _safe_url(cfg.get("ctaUrl"))
-
-    bg_color = html_lib.escape(str(theme.get("backgroundColor") or "#f4f4f5"))
-    surface_color = html_lib.escape(str(theme.get("surfaceColor") or "#ffffff"))
-    text_color = html_lib.escape(str(theme.get("textColor") or "#09090b"))
-    muted_color = html_lib.escape(str(theme.get("mutedColor") or "#71717a"))
-    accent_color = html_lib.escape(
-        str(cfg.get("accentColor") or theme.get("accentColor") or "#111827")
-    )
-    radius = int(theme.get("borderRadius") or 14)
-
-    # Header (inherits Email Studio header_json if present; falls back to modern oja header)
-    header_enabled = header.get("enabled", True)
-    header_html = ""
-    if header_enabled:
-        h_bg = html_lib.escape(str(header.get("backgroundColor") or "#09090b"))
-        h_fg = html_lib.escape(str(header.get("textColor") or "#ffffff"))
-        h_align = _safe_align(header.get("align") or "left")
-        h_pad = int(header.get("paddingY") or 22)
-        h_brand = html_lib.escape(str(header.get("brandName") or store_name))
-        h_tagline = html_lib.escape(str(header.get("tagline") or ""))
-        h_logo = _safe_url(header.get("logoUrl"))
-        h_logo_h = int(header.get("logoHeight") or 36)
-        logo_block = (
-            f'<div style="margin-bottom:8px;"><img src="{h_logo}" alt="{h_brand}" '
-            f'style="height:{h_logo_h}px;max-width:100%;object-fit:contain;display:inline-block;" /></div>'
-            if h_logo
-            else ""
-        )
-        tagline_block = (
-            f'<div style="font-size:12px;opacity:0.78;margin-top:4px;">{h_tagline}</div>'
-            if h_tagline
-            else ""
-        )
-        header_html = f"""
-        <tr>
-          <td style="background:{h_bg};color:{h_fg};padding:{h_pad}px 28px;text-align:{h_align};">
-            {logo_block}
-            <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em;">{h_brand}</div>
-            {tagline_block}
-          </td>
-        </tr>
-        """
-
-    # Build individual sections
-    status_pill = (
-        f'<span style="display:inline-block;padding:4px 10px;border-radius:9999px;'
-        f'background:#ecfdf5;color:#047857;font-size:11px;font-weight:700;'
-        f'letter-spacing:0.04em;text-transform:uppercase;margin-bottom:10px;">'
-        f'{html_lib.escape(status_label)}</span><br/>'
-    )
-
-    heading_html = (
-        f'<div style="margin:0 0 12px 0;text-align:{_safe_align(cfg.get("headingAlign"))};">'
-        f'{status_pill}'
-        f'<h1 style="margin:0;font-size:22px;line-height:1.3;font-weight:700;color:{text_color};">'
-        f'{html_lib.escape(heading)}</h1></div>'
-    )
-
-    intro_html = (
-        f'<div style="margin:0 0 18px 0;text-align:{_safe_align(cfg.get("introAlign"))};'
-        f'font-size:14px;line-height:1.65;color:{text_color};">'
-        f'{html_lib.escape(intro_text).replace(chr(10), "<br/>")}</div>'
-        if intro_text
-        else ""
-    )
-
-    summary_html = ""
-    if cfg.get("showOrderSummary", True):
-        sum_align = _safe_align(cfg.get("summaryAlign"))
-        rows_html = ""
-        if items:
-            for item in items:
-                p_name = html_lib.escape(str(item.get("product_name") or "Item"))
-                v_lbl = html_lib.escape(str(item.get("variant_label") or ""))
-                qty = int(item.get("quantity") or 1)
-                sub_val = item.get("subtotal") or 0
-                variant_line = (
-                    f'<div style="font-size:11px;color:{muted_color};">{v_lbl}</div>'
-                    if v_lbl
-                    else ""
-                )
-                rows_html += (
-                    f'<tr>'
-                    f'<td style="padding:8px 0;border-bottom:1px solid #e4e4e7;font-size:13px;color:{text_color};">'
-                    f'<div style="font-weight:600;">{p_name}</div>{variant_line}'
-                    f'<div style="font-size:11px;color:{muted_color};">Qty: {qty}</div>'
-                    f'</td>'
-                    f'<td style="padding:8px 0;border-bottom:1px solid #e4e4e7;font-size:13px;font-weight:600;'
-                    f'color:{text_color};text-align:right;white-space:nowrap;">{html_lib.escape(str(sub_val))}</td>'
-                    f'</tr>'
-                )
-        summary_html = f"""
-        <div style="margin:18px 0;padding:16px 18px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:{sum_align};">
-          <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:{muted_color};margin-bottom:8px;">
-            Order Summary · {html_lib.escape(order_number)}
-          </div>
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-            {rows_html}
-            <tr>
-              <td style="padding-top:10px;font-size:13px;font-weight:600;color:{muted_color};">Total</td>
-              <td style="padding-top:10px;font-size:15px;font-weight:700;color:{text_color};text-align:right;">{html_lib.escape(total)}</td>
-            </tr>
-          </table>
-        </div>
-        """
-
-    note_html = ""
-    if cfg.get("showNote", True) and note and note.strip():
-        note_html = (
-            f'<div style="margin:16px 0;padding:12px 14px;border-left:3px solid {accent_color};'
-            f'background:#f4f4f5;border-radius:0 8px 8px 0;font-size:13px;color:{text_color};">'
-            f'<div style="font-size:11px;font-weight:700;color:{muted_color};margin-bottom:4px;">Note from {html_lib.escape(store_name)}</div>'
-            f'{html_lib.escape(note.strip()).replace(chr(10), "<br/>")}</div>'
-        )
-
-    cta_html = ""
-    if cfg.get("showCtaButton", False) and cta_label:
-        href = cta_url or "#"
-        cta_align = _safe_align(cfg.get("ctaAlign"))
-        cta_html = (
-            f'<div style="margin:20px 0;text-align:{cta_align};">'
-            f'<a href="{href}" target="_blank" rel="noopener noreferrer" '
-            f'style="display:inline-block;padding:11px 22px;background:{accent_color};'
-            f'color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;border-radius:8px;">'
-            f'{html_lib.escape(cta_label)}</a></div>'
-        )
-
-    outro_html = (
-        f'<div style="margin:16px 0 0 0;text-align:{_safe_align(cfg.get("outroAlign"))};'
-        f'font-size:13px;line-height:1.6;color:{muted_color};">'
-        f'{html_lib.escape(outro_text).replace(chr(10), "<br/>")}</div>'
-        if outro_text
-        else ""
-    )
-
-    section_map = {
-        "heading": heading_html,
-        "intro": intro_html,
-        "summary": summary_html,
-        "note": note_html,
-        "cta": cta_html,
-        "outro": outro_html,
-    }
-
-    raw_order = cfg.get("sectionOrder")
-    order_list = (
-        [str(s) for s in raw_order if str(s) in section_map]
-        if isinstance(raw_order, list) and raw_order
-        else list(DEFAULT_SECTION_ORDER)
-    )
-    for key in DEFAULT_SECTION_ORDER:
-        if key not in order_list:
-            order_list.append(key)
-
-    body_html = "\n".join(section_map[k] for k in order_list if section_map[k])
-
-    # Footer
-    footer_enabled = footer.get("enabled", True)
-    footer_html = ""
-    if footer_enabled:
-        f_bg = html_lib.escape(str(footer.get("backgroundColor") or "#fafafa"))
-        f_fg = html_lib.escape(str(footer.get("textColor") or "#71717a"))
-        f_align = _safe_align(footer.get("align") or "center")
-        f_pad = int(footer.get("paddingY") or 18)
-        f_company = html_lib.escape(str(footer.get("companyName") or store_name))
-        f_addr = html_lib.escape(str(footer.get("address") or "Powered by ọjà"))
-        footer_html = f"""
-        <tr>
-          <td style="background:{f_bg};color:{f_fg};padding:{f_pad}px 28px;text-align:{f_align};border-top:1px solid #e4e4e7;">
-            <div style="font-size:12px;font-weight:600;">{f_company}</div>
-            <div style="font-size:11px;opacity:0.8;margin-top:3px;">{f_addr}</div>
-          </td>
-        </tr>
-        """
-
-    full_html = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{html_lib.escape(subject)}</title>
-</head>
-<body style="margin:0;padding:0;background:{bg_color};font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:{text_color};">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:{bg_color};padding:28px 12px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background:{surface_color};border-radius:{radius}px;overflow:hidden;border:1px solid rgba(0,0,0,0.08);">
-          {header_html}
-          <tr>
-            <td style="padding:28px;background:{surface_color};color:{text_color};">
-              {body_html}
-            </td>
-          </tr>
-          {footer_html}
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>"""
-
-    plain_parts = [heading, intro_text, f"Order: {order_number} · Total: {total}"]
-    if note:
-        plain_parts.append(f"Note: {note}")
-    if outro_text:
-        plain_parts.append(outro_text)
-    plain_text = "\n\n".join(p for p in plain_parts if p)
-
-    return subject, full_html, plain_text
-
-
 def send_login_code_email(to: str, code: str, store_name: str) -> None:
     """Email the one-time sign-in / membership code for a storefront."""
     send_email(
@@ -388,8 +72,8 @@ def send_login_code_email(to: str, code: str, store_name: str) -> None:
         subject=f"Your {store_name} sign-in code",
         html=(
             f"<p>Hi,</p>"
-            f"<p>Your one-time sign-in code for <strong>{html_lib.escape(store_name)}</strong> is:</p>"
-            f"<h1 style='letter-spacing:6px'>{html_lib.escape(code)}</h1>"
+            f"<p>Your one-time sign-in code for <strong>{store_name}</strong> is:</p>"
+            f"<h1 style='letter-spacing:6px'>{code}</h1>"
             f"<p>This code expires in 10 minutes. If you didn't request it, "
             f"you can safely ignore this email.</p>"
         ),
@@ -406,7 +90,7 @@ def send_password_reset_email(to: str, code: str) -> None:
             "<p>Hi,</p>"
             "<p>We received a request to reset your Oja password. "
             "Use this code to set a new one:</p>"
-            f"<h1 style='letter-spacing:6px'>{html_lib.escape(code)}</h1>"
+            f"<h1 style='letter-spacing:6px'>{code}</h1>"
             "<p>This code expires in 30 minutes. "
             "If you didn't request it, you can safely ignore this email.</p>"
         ),
@@ -419,20 +103,18 @@ def send_order_confirmation_email(
     store_name: str,
     order_number: str,
     total: str,
-    items: Optional[List[Dict[str, Any]]] = None,
-    template_row: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Email an order confirmation after a successful payment."""
-    subject, html_body, plain_text = render_transactional_email_html(
-        "order_confirmation",
-        store_name=store_name,
-        order_number=order_number,
-        total=total,
-        status="paid",
-        items=items,
-        template_row=template_row,
+    send_email(
+        to=to,
+        subject=f"Order {order_number} confirmed - {store_name}",
+        html=(
+            f"<p>Thanks for shopping at <strong>{store_name}</strong>!</p>"
+            f"<p>Your order <strong>{order_number}</strong> has been confirmed.</p>"
+            f"<p>Total paid: <strong>{total}</strong></p>"
+        ),
+        text=f"Order {order_number} confirmed at {store_name}. Total paid: {total}.",
     )
-    send_email(to=to, subject=subject, html=html_body, text=plain_text)
 
 
 def send_order_status_email(
@@ -441,19 +123,19 @@ def send_order_status_email(
     order_number: str,
     status: str,
     note: Optional[str] = None,
-    total: str = "",
-    items: Optional[List[Dict[str, Any]]] = None,
-    template_row: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Notify a customer that their order status changed."""
-    subject, html_body, plain_text = render_transactional_email_html(
-        "order_status",
-        store_name=store_name,
-        order_number=order_number,
-        total=total or "—",
-        status=status,
-        note=note,
-        items=items,
-        template_row=template_row,
+    status_label = status.replace("_", " ").capitalize()
+    body = (
+        f"<p>Your order <strong>{order_number}</strong> at "
+        f"<strong>{store_name}</strong> is now "
+        f"<strong>{status_label}</strong>.</p>"
     )
-    send_email(to=to, subject=subject, html=html_body, text=plain_text)
+    if note:
+        body += f"<p>Note from the store: {note}</p>"
+    send_email(
+        to=to,
+        subject=f"Your order {order_number} is now {status_label} - {store_name}",
+        html=body,
+        text=f"Your order {order_number} at {store_name} is now {status_label}.",
+    )

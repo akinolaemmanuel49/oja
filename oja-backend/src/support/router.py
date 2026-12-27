@@ -6,7 +6,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.dependencies import get_db, require_permission
 from src.customers.dependencies import get_customer_or_none
 from src.support.schemas import (
-    PlatformTicketCreateIn,
     SupportMessageOut,
     SupportTicketDetailOut,
     SupportTicketListOut,
@@ -17,14 +16,11 @@ from src.support.schemas import (
 )
 from src.support.service import (
     add_customer_message_service,
-    add_merchant_platform_message_service,
     add_merchant_reply_service,
-    create_merchant_platform_ticket_service,
     create_storefront_ticket_service,
     get_customer_ticket_detail_service,
     get_tenant_ticket_detail_service,
     list_customer_tickets_service,
-    list_merchant_platform_tickets_service,
     list_tenant_tickets_service,
     update_ticket_status_service,
 )
@@ -184,70 +180,6 @@ async def patch_ticket_status(
     try:
         return await update_ticket_status_service(
             db, _tenant(current_user), ticket_id, data.status
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-
-
-@support_router.get("/platform/tickets", response_model=SupportTicketListOut)
-async def list_platform_tickets(
-    status: Optional[str] = Query(
-        None, pattern="^(open|in_progress|resolved|closed)$"
-    ),
-    current_user: dict = Depends(require_permission("orders:read")),
-    db: AsyncSession = Depends(get_db),
-):
-    return await list_merchant_platform_tickets_service(
-        db, _tenant(current_user), status
-    )
-
-
-@support_router.post("/platform/tickets", response_model=SupportTicketDetailOut)
-async def create_platform_ticket(
-    data: PlatformTicketCreateIn,
-    current_user: dict = Depends(require_permission("orders:read")),
-    db: AsyncSession = Depends(get_db),
-):
-    sender_email = str(current_user.get("email") or "merchant@oja.ng")
-    sender_name = str(
-        current_user.get("first_name") or current_user.get("email") or "Merchant"
-    )
-    return await create_merchant_platform_ticket_service(
-        db, _tenant(current_user), sender_email, sender_name, data.model_dump()
-    )
-
-
-@support_router.get(
-    "/platform/tickets/{ticket_id}", response_model=SupportTicketDetailOut
-)
-async def get_platform_ticket(
-    ticket_id: str,
-    current_user: dict = Depends(require_permission("orders:read")),
-    db: AsyncSession = Depends(get_db),
-):
-    try:
-        return await get_tenant_ticket_detail_service(
-            db, _tenant(current_user), ticket_id
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-
-
-@support_router.post(
-    "/platform/tickets/{ticket_id}/messages", response_model=SupportMessageOut
-)
-async def post_platform_ticket_message(
-    ticket_id: str,
-    data: TicketMessageIn,
-    current_user: dict = Depends(require_permission("orders:read")),
-    db: AsyncSession = Depends(get_db),
-):
-    sender_name = str(
-        current_user.get("first_name") or current_user.get("email") or "Merchant"
-    )
-    try:
-        return await add_merchant_platform_message_service(
-            db, _tenant(current_user), ticket_id, sender_name, data.body
         )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
