@@ -65,7 +65,7 @@ def set_admin_session_cookie(response: Response, admin_id: str, email: str) -> N
         key=ADMIN_COOKIE_NAME,
         value=token,
         httponly=True,
-        samesite="lax",
+        samesite="none" if settings.is_production else "lax",
         secure=settings.is_production,
         max_age=ADMIN_SESSION_HOURS * 3600,
         path="/",
@@ -73,7 +73,13 @@ def set_admin_session_cookie(response: Response, admin_id: str, email: str) -> N
 
 
 def clear_admin_session_cookie(response: Response) -> None:
-    response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/")
+    response.delete_cookie(
+        key=ADMIN_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="none" if settings.is_production else "lax",
+        secure=settings.is_production,
+    )
 
 
 async def ensure_default_platform_admin(db: AsyncSession) -> None:
