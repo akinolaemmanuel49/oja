@@ -7,8 +7,16 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.email import send_feature_status_email
-from src.subscriptions.entitlements import FEATURE_REGISTRY, list_feature_catalog
+from src.core.email import (
+    send_feature_access_change_email,
+    send_feature_status_email,
+)
+from src.subscriptions.entitlements import (
+    FEATURE_REGISTRY,
+    PLAN_RANK,
+    list_feature_catalog,
+)
+from src.subscriptions.service import get_tenant_notification_emails_service
 
 logger = logging.getLogger("oja.admin")
 
@@ -37,71 +45,204 @@ async def get_admin_overview_service(db: AsyncSession) -> Dict[str, Any]:
 async def list_admin_features_service(db: AsyncSession) -> List[Dict[str, Any]]:
     rows = (
         await db.execute(
-            text("SELECT feature_code, is_globally_enabled FROM platform_feature_flags")
+            text(
+                """
+                SELECT feature_code, is_globally_enabled, is_beta,
+                       beta_plan_code, beta_tenant_ids
+                FROM platform_feature_flags
+                """
+            )
         )
     ).mappings().all()
-    flag_map = {str(r["feature_code"]): bool(r["is_globally_enabled"]) for r in rows}
+    flag_map = {str(r["feature_code"]): dict(r) for r in rows}
     catalog = list_feature_catalog()
     for item in catalog:
-        item["is_globally_enabled"] = flag_map.get(item["code"], True)
+        row = flag_map.get(item["code"], {})
+        item["is_globally_enabled"] = bool(row.get("is_globally_enabled", True))
+        item["is_beta"] = bool(row.get("is_beta", False))
+        item["beta_plan_code"] = row.get("beta_plan_code")
+        raw_ids = row.get("beta_tenant_ids") or []
+        if isinstance(raw_ids, str):
+            raw_ids = json.loads(raw_ids)
+        item["beta_tenant_ids"] = [str(x) for x in raw_ids]
     return catalog
 
 
 async def set_admin_feature_flag_service(
-    db: AsyncSession, feature_code: str, is_enabled: bool, admin_id: str
+    db: AsyncSession,
+    feature_code: str,
+    admin_id: str,
+    *,
+    is_enabled: Optional[bool] = None,
+    is_beta: Optional[bool] = None,
+    beta_plan_code: Optional[str] = None,
+    beta_tenant_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     if feature_code not in FEATURE_REGISTRY:
         raise ValueError("Unknown feature code")
+
+    existing = (
+        await db.execute(
+            text(
+                """
+                SELECT is_globally_enabled, is_beta, beta_plan_code, beta_tenant_ids
+                FROM platform_feature_flags
+                WHERE feature_code = :code
+                LIMIT 1
+                """
+            ),
+            {"code": feature_code},
+        )
+    ).mappings().first()
+
+    prev_enabled = bool(existing["is_globally_enabled"]) if existing else True
+    prev_beta = bool(existing["is_beta"]) if existing else False
+    prev_beta_plan = existing["beta_plan_code"] if existing else None
+    prev_beta_tenants = [
+        str(x) for x in ((existing["beta_tenant_ids"] if existing else None) or [])
+    ]
+
+    next_enabled = prev_enabled if is_enabled is None else bool(is_enabled)
+    next_beta = prev_beta if is_beta is None else bool(is_beta)
+    next_beta_plan = prev_beta_plan if beta_plan_code is None else beta_plan_code
+    next_beta_tenants = (
+        prev_beta_tenants
+        if beta_tenant_ids is None
+        else [str(x) for x in dict.fromkeys(beta_tenant_ids)]
+    )
+
+    if next_beta:
+        if not next_beta_plan or next_beta_plan not in PLAN_RANK:
+            raise ValueError(
+                "Beta features must belong to a plan (free, growth, or enterprise)"
+            )
+        if next_beta_tenants:
+            plan_rows = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT t.id::text AS tenant_id,
+                               COALESCE(ts.plan_code, 'free') AS plan_code,
+                               COALESCE(ts.status, 'active') AS status
+                        FROM tenants t
+                        LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = t.id
+                        WHERE t.id::text = ANY(:ids)
+                        """
+                    ),
+                    {"ids": next_beta_tenants},
+                )
+            ).mappings().all()
+            req_rank = PLAN_RANK[next_beta_plan]
+            for pr in plan_rows:
+                eff_plan = (
+                    pr["plan_code"]
+                    if pr["status"] in ("active", "trialing")
+                    else "free"
+                )
+                if PLAN_RANK.get(eff_plan, 0) < req_rank:
+                    raise ValueError(
+                        f"Tenant {pr['tenant_id']} is on {eff_plan} and does not qualify for {next_beta_plan} beta rollout"
+                    )
+
     await db.execute(
         text(
             """
-            INSERT INTO platform_feature_flags (feature_code, is_globally_enabled, updated_by, updated_at)
-            VALUES (:code, :enabled, CAST(:admin_id AS uuid), NOW())
+            INSERT INTO platform_feature_flags (
+                feature_code, is_globally_enabled, is_beta,
+                beta_plan_code, beta_tenant_ids, updated_by, updated_at
+            )
+            VALUES (
+                :code, :enabled, :is_beta,
+                :beta_plan_code, CAST(:beta_tenant_ids AS jsonb),
+                CAST(:admin_id AS uuid), NOW()
+            )
             ON CONFLICT (feature_code) DO UPDATE SET
                 is_globally_enabled = EXCLUDED.is_globally_enabled,
+                is_beta = EXCLUDED.is_beta,
+                beta_plan_code = EXCLUDED.beta_plan_code,
+                beta_tenant_ids = EXCLUDED.beta_tenant_ids,
                 updated_by = EXCLUDED.updated_by,
                 updated_at = NOW()
             """
         ),
-        {"code": feature_code, "enabled": is_enabled, "admin_id": str(admin_id)},
+        {
+            "code": feature_code,
+            "enabled": next_enabled,
+            "is_beta": next_beta,
+            "beta_plan_code": next_beta_plan,
+            "beta_tenant_ids": json.dumps(next_beta_tenants),
+            "admin_id": str(admin_id),
+        },
     )
     await db.commit()
     defn = FEATURE_REGISTRY[feature_code]  # type: ignore[index]
 
     notified_count = 0
-    try:
-        recipients = (
-            await db.execute(
-                text(
-                    """
-                    SELECT DISTINCT u.email, u.first_name
-                    FROM users u
-                    WHERE u.is_active = TRUE
-                      AND u.deleted_at IS NULL
-                      AND u.is_root = TRUE
-                      AND u.email IS NOT NULL
-                      AND u.email != ''
-                    """
-                )
-            )
-        ).mappings().all()
-        for row in recipients:
+    if next_enabled != prev_enabled:
+        try:
+            tenant_rows = (
+                await db.execute(text("SELECT id::text AS id FROM tenants"))
+            ).mappings().all()
+            for tr in tenant_rows:
+                cfg = await get_tenant_notification_emails_service(db, tr["id"])
+                for addr in cfg["effective_emails"]:
+                    try:
+                        send_feature_status_email(
+                            to=addr,
+                            feature_label=defn.label,
+                            is_enabled=next_enabled,
+                        )
+                        notified_count += 1
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to send feature status email to %s: %s",
+                            addr,
+                            exc,
+                        )
+        except Exception as exc:
+            logger.warning("Failed to notify tenants for feature toggle: %s", exc)
+
+    # Notify newly enrolled or removed beta tenants
+    if next_beta != prev_beta or set(next_beta_tenants) != set(prev_beta_tenants):
+        added_tenants = set(next_beta_tenants) - (
+            set(prev_beta_tenants) if prev_beta else set()
+        )
+        removed_tenants = (
+            set(prev_beta_tenants) - set(next_beta_tenants)
+            if prev_beta
+            else set()
+        )
+        if not next_beta and prev_beta:
+            removed_tenants = set(prev_beta_tenants)
+            added_tenants = set()
+        for tid in added_tenants:
             try:
-                send_feature_status_email(
-                    to=str(row["email"]),
-                    feature_label=defn.label,
-                    is_enabled=is_enabled,
-                    recipient_name=row.get("first_name"),
-                )
-                notified_count += 1
+                cfg = await get_tenant_notification_emails_service(db, tid)
+                for addr in cfg["effective_emails"]:
+                    send_feature_access_change_email(
+                        to=addr,
+                        title=f"Beta access enabled: {defn.label}",
+                        added_features=[defn.label],
+                        removed_features=[],
+                        summary=f"Your workspace has been invited to the beta rollout for {defn.label}.",
+                    )
+                    notified_count += 1
             except Exception as exc:
-                logger.warning(
-                    "Failed to send feature status email to %s: %s",
-                    row.get("email"),
-                    exc,
-                )
-    except Exception as exc:
-        logger.warning("Failed to load tenant owners for feature notice: %s", exc)
+                logger.warning("Failed to send beta enroll email: %s", exc)
+        for tid in removed_tenants:
+            try:
+                cfg = await get_tenant_notification_emails_service(db, tid)
+                for addr in cfg["effective_emails"]:
+                    send_feature_access_change_email(
+                        to=addr,
+                        title=f"Beta access ended: {defn.label}",
+                        added_features=[],
+                        removed_features=[defn.label],
+                        summary=f"Beta access to {defn.label} has concluded for your workspace.",
+                    )
+                    notified_count += 1
+            except Exception as exc:
+                logger.warning("Failed to send beta removal email: %s", exc)
 
     return {
         "code": defn.code,
@@ -109,9 +250,21 @@ async def set_admin_feature_flag_service(
         "description": defn.description,
         "min_plan": defn.min_plan,
         "category": defn.category,
-        "is_globally_enabled": is_enabled,
+        "is_globally_enabled": next_enabled,
+        "is_beta": next_beta,
+        "beta_plan_code": next_beta_plan,
+        "beta_tenant_ids": next_beta_tenants,
         "notified_count": notified_count,
     }
+
+
+def _default_entitlement_codes_for_plan(plan_code: str) -> List[str]:
+    rank = PLAN_RANK.get(plan_code, 0)
+    return [
+        code
+        for code, defn in FEATURE_REGISTRY.items()
+        if rank >= PLAN_RANK[defn.min_plan]
+    ]
 
 
 async def list_admin_plans_service(db: AsyncSession) -> List[Dict[str, Any]]:
@@ -121,7 +274,7 @@ async def list_admin_plans_service(db: AsyncSession) -> List[Dict[str, Any]]:
                 """
                 SELECT code, name, description, price_monthly_kobo, price_yearly_kobo,
                        currency, max_storefronts, max_products, max_team_members,
-                       platform_fee_bps, features, is_active
+                       platform_fee_bps, features, entitlement_codes, is_active
                 FROM subscription_plans
                 ORDER BY price_monthly_kobo ASC
                 """
@@ -134,6 +287,14 @@ async def list_admin_plans_service(db: AsyncSession) -> List[Dict[str, Any]]:
         if isinstance(d.get("features"), str):
             d["features"] = json.loads(d["features"])
         d["features"] = [str(f) for f in (d.get("features") or [])]
+        raw_codes = d.get("entitlement_codes")
+        if isinstance(raw_codes, str):
+            raw_codes = json.loads(raw_codes)
+        d["entitlement_codes"] = (
+            [str(c) for c in raw_codes]
+            if isinstance(raw_codes, list)
+            else _default_entitlement_codes_for_plan(str(d["code"]))
+        )
         out.append(d)
     return out
 
@@ -143,12 +304,40 @@ async def update_admin_plan_service(
 ) -> Dict[str, Any]:
     existing = (
         await db.execute(
-            text("SELECT code FROM subscription_plans WHERE code = :code LIMIT 1"),
+            text(
+                """
+                SELECT code, name, entitlement_codes
+                FROM subscription_plans
+                WHERE code = :code
+                LIMIT 1
+                """
+            ),
             {"code": plan_code},
         )
-    ).first()
+    ).mappings().first()
     if not existing:
         raise ValueError("Plan not found")
+
+    prev_raw = existing.get("entitlement_codes")
+    if isinstance(prev_raw, str):
+        prev_raw = json.loads(prev_raw)
+    prev_codes = (
+        [str(c) for c in prev_raw]
+        if isinstance(prev_raw, list)
+        else _default_entitlement_codes_for_plan(plan_code)
+    )
+
+    entitlement_codes_json = None
+    next_codes = prev_codes
+    if payload.get("entitlement_codes") is not None:
+        cleaned: List[str] = []
+        for code in payload["entitlement_codes"]:
+            if code not in FEATURE_REGISTRY:
+                raise ValueError(f"Unknown feature code: {code}")
+            if code not in cleaned:
+                cleaned.append(code)
+        next_codes = cleaned
+        entitlement_codes_json = json.dumps(cleaned)
 
     features_json = (
         json.dumps(payload["features"]) if payload.get("features") is not None else None
@@ -167,11 +356,12 @@ async def update_admin_plan_service(
                     max_team_members = COALESCE(:max_team_members, max_team_members),
                     platform_fee_bps = COALESCE(:platform_fee_bps, platform_fee_bps),
                     features = COALESCE(CAST(:features AS jsonb), features),
+                    entitlement_codes = COALESCE(CAST(:entitlement_codes AS jsonb), entitlement_codes),
                     is_active = COALESCE(:is_active, is_active)
                 WHERE code = :code
                 RETURNING code, name, description, price_monthly_kobo, price_yearly_kobo,
                           currency, max_storefronts, max_products, max_team_members,
-                          platform_fee_bps, features, is_active
+                          platform_fee_bps, features, entitlement_codes, is_active
                 """
             ),
             {
@@ -185,15 +375,64 @@ async def update_admin_plan_service(
                 "max_team_members": payload.get("max_team_members"),
                 "platform_fee_bps": payload.get("platform_fee_bps"),
                 "features": features_json,
+                "entitlement_codes": entitlement_codes_json,
                 "is_active": payload.get("is_active"),
             },
         )
     ).mappings().first()
     await db.commit()
+
+    added_codes = [c for c in next_codes if c not in prev_codes]
+    removed_codes = [c for c in prev_codes if c not in next_codes]
+    if added_codes or removed_codes:
+        added_labels = [FEATURE_REGISTRY[c].label for c in added_codes if c in FEATURE_REGISTRY]  # type: ignore[index]
+        removed_labels = [FEATURE_REGISTRY[c].label for c in removed_codes if c in FEATURE_REGISTRY]  # type: ignore[index]
+        try:
+            tenant_rows = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT t.id::text AS tenant_id
+                        FROM tenants t
+                        LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = t.id
+                        WHERE COALESCE(ts.plan_code, 'free') = :plan_code
+                          AND COALESCE(ts.status, 'active') IN ('active', 'trialing')
+                        """
+                    ),
+                    {"plan_code": plan_code},
+                )
+            ).mappings().all()
+            plan_name = str(row["name"])
+            for tr in tenant_rows:
+                cfg = await get_tenant_notification_emails_service(db, tr["tenant_id"])
+                for addr in cfg["effective_emails"]:
+                    try:
+                        send_feature_access_change_email(
+                            to=addr,
+                            title=f"Plan update: {plan_name}",
+                            added_features=added_labels,
+                            removed_features=removed_labels,
+                            summary=f"The features included in your {plan_name} plan have been updated.",
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to send plan change email to %s: %s", addr, exc
+                        )
+        except Exception as exc:
+            logger.warning("Failed to notify tenants on plan change: %s", exc)
+
     d = dict(row)
     if isinstance(d.get("features"), str):
         d["features"] = json.loads(d["features"])
     d["features"] = [str(f) for f in (d.get("features") or [])]
+    raw_codes = d.get("entitlement_codes")
+    if isinstance(raw_codes, str):
+        raw_codes = json.loads(raw_codes)
+    d["entitlement_codes"] = (
+        [str(c) for c in raw_codes]
+        if isinstance(raw_codes, list)
+        else _default_entitlement_codes_for_plan(plan_code)
+    )
     return d
 
 

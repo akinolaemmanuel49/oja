@@ -1,7 +1,7 @@
 """Declarative plan feature registry and entitlement resolution helpers."""
 
 from dataclasses import dataclass
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from src.core.exceptions import FeatureNotAllowedError
 
@@ -109,18 +109,37 @@ def resolve_entitlements(
     status: str = "active",
     overrides: Optional[Dict[str, bool]] = None,
     global_flags: Optional[Dict[str, bool]] = None,
+    plan_feature_codes: Optional[List[str]] = None,
+    beta_flags: Optional[Dict[str, Dict[str, Any]]] = None,
+    tenant_id: Optional[str] = None,
 ) -> Dict[str, bool]:
     """Compute boolean entitlements for every registered feature."""
     eff_code = effective_plan_code(plan_code, status)
     tenant_rank = PLAN_RANK.get(eff_code, 0)
-    entitlements: Dict[str, bool] = {
-        code: tenant_rank >= PLAN_RANK[defn.min_plan]
-        for code, defn in FEATURE_REGISTRY.items()
-    }
+    if plan_feature_codes is not None and status in ACTIVE_SUBSCRIPTION_STATUSES:
+        allowed_set = {str(c) for c in plan_feature_codes}
+        entitlements: Dict[str, bool] = {
+            code: code in allowed_set for code in FEATURE_REGISTRY
+        }
+    else:
+        entitlements = {
+            code: tenant_rank >= PLAN_RANK[defn.min_plan]
+            for code, defn in FEATURE_REGISTRY.items()
+        }
     if overrides:
         for code, allowed in overrides.items():
             if code in entitlements:
                 entitlements[code] = bool(allowed)
+    if beta_flags:
+        for code, beta in beta_flags.items():
+            if code not in entitlements or not beta or not beta.get("is_beta"):
+                continue
+            beta_plan = str(beta.get("beta_plan_code") or "")
+            if beta_plan not in PLAN_RANK or tenant_rank < PLAN_RANK[beta_plan]:
+                entitlements[code] = False
+                continue
+            enrolled = {str(tid) for tid in (beta.get("beta_tenant_ids") or [])}
+            entitlements[code] = bool(tenant_id and str(tenant_id) in enrolled)
     if global_flags:
         for code, enabled in global_flags.items():
             if code in entitlements and enabled is False:
@@ -136,6 +155,9 @@ def check_feature_access(
     status: str = "active",
     overrides: Optional[Dict[str, bool]] = None,
     global_flags: Optional[Dict[str, bool]] = None,
+    plan_feature_codes: Optional[List[str]] = None,
+    beta_flags: Optional[Dict[str, Dict[str, Any]]] = None,
+    tenant_id: Optional[str] = None,
 ) -> None:
     """Raise FeatureNotAllowedError if the tenant cannot use `feature`."""
     defn = FEATURE_REGISTRY[feature]
@@ -151,10 +173,30 @@ def check_feature_access(
             },
         )
     entitlements = resolve_entitlements(
-        plan_code, status=status, overrides=overrides, global_flags=global_flags
+        plan_code,
+        status=status,
+        overrides=overrides,
+        global_flags=global_flags,
+        plan_feature_codes=plan_feature_codes,
+        beta_flags=beta_flags,
+        tenant_id=tenant_id,
     )
     if entitlements.get(feature, False):
         return
+
+    beta_info = (beta_flags or {}).get(feature)
+    if beta_info and beta_info.get("is_beta"):
+        beta_plan = str(beta_info.get("beta_plan_code") or defn.min_plan).capitalize()
+        raise FeatureNotAllowedError(
+            f"{defn.label} is currently in beta rollout for eligible {beta_plan} plan workspaces.",
+            details={
+                "feature": defn.code,
+                "feature_label": defn.label,
+                "plan_code": plan_code,
+                "required_plan": beta_info.get("beta_plan_code") or defn.min_plan,
+                "is_beta": True,
+            },
+        )
 
     required_label = defn.min_plan.capitalize()
     raise FeatureNotAllowedError(

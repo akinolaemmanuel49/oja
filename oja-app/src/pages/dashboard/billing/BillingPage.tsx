@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   Check,
   CreditCard,
+  Mail,
   ShieldCheck,
   Sparkles,
   Store,
@@ -21,6 +22,8 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Input,
+  Label,
   Progress,
   Separator,
   toast,
@@ -30,6 +33,11 @@ import { fetchSubscription } from "@/api/billing/fetchSubscription";
 import { checkoutSubscription } from "@/api/billing/checkoutSubscription";
 import { verifySubscription } from "@/api/billing/verifySubscription";
 import { cancelSubscription } from "@/api/billing/cancelSubscription";
+import {
+  fetchNotificationEmails,
+  updateNotificationEmails,
+  type NotificationEmailsConfig,
+} from "@/api/billing/notificationEmails";
 import type { BillingInterval, PlanTier, UsageMetric } from "@/types/billing";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import type { AxiosError } from "axios";
@@ -77,6 +85,80 @@ function UsageRow({
   );
 }
 
+function NotificationEmailsForm({
+  initial,
+  onSave,
+  saving,
+}: {
+  initial: NotificationEmailsConfig;
+  onSave: (payload: { primary_email: string; extra_emails: string[] }) => void;
+  saving: boolean;
+}) {
+  const [primary, setPrimary] = useState(
+    initial.primary_email ?? initial.owner_email ?? "",
+  );
+  const [extra1, setExtra1] = useState(initial.extra_emails[0] ?? "");
+  const [extra2, setExtra2] = useState(initial.extra_emails[1] ?? "");
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!primary.trim()) return;
+        const extras = [extra1.trim(), extra2.trim()].filter(Boolean);
+        onSave({ primary_email: primary.trim(), extra_emails: extras });
+      }}
+      className="grid gap-4 md:grid-cols-3"
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor="alert-primary-email" className="text-xs">
+          Primary Alert Email <span className="text-destructive">*</span>
+        </Label>
+        <Input
+          id="alert-primary-email"
+          type="email"
+          required
+          value={primary}
+          onChange={(e) => setPrimary(e.target.value)}
+          placeholder={initial.owner_email ?? "owner@yourbrand.com"}
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="alert-extra-1" className="text-xs">
+          Extra Recipient 1 (optional)
+        </Label>
+        <Input
+          id="alert-extra-1"
+          type="email"
+          value={extra1}
+          onChange={(e) => setExtra1(e.target.value)}
+          placeholder="ops@yourbrand.com"
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="alert-extra-2" className="text-xs">
+          Extra Recipient 2 (optional)
+        </Label>
+        <Input
+          id="alert-extra-2"
+          type="email"
+          value={extra2}
+          onChange={(e) => setExtra2(e.target.value)}
+          placeholder="finance@yourbrand.com"
+        />
+      </div>
+      <div className="md:col-span-3 flex items-center justify-between gap-4">
+        <p className="text-xs text-muted-foreground">
+          Defaults to the workspace owner email ({initial.owner_email ?? "—"}). Up to 2 additional emails can receive plan, beta, and storefront checklist alerts.
+        </p>
+        <Button type="submit" size="sm" variant="primary" loading={saving}>
+          Save Alert Emails
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export default function BillingPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -91,6 +173,22 @@ export default function BillingPage() {
   const { data: subscription, isLoading: isLoadingSub } = useQuery({
     queryKey: ["billing-subscription"],
     queryFn: fetchSubscription,
+  });
+
+  const { data: alertEmails } = useQuery({
+    queryKey: ["billing-notification-emails"],
+    queryFn: fetchNotificationEmails,
+  });
+
+  const alertEmailsMutation = useMutation({
+    mutationFn: updateNotificationEmails,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["billing-notification-emails"], updated);
+      toast.success("Alert email recipients updated");
+    },
+    onError: (err: AxiosError<ErrorResponse>) => {
+      toast.error(err.response?.data?.detail || "Could not update alert emails");
+    },
   });
 
   const verifyMutation = useMutation({
@@ -455,6 +553,28 @@ export default function BillingPage() {
           })}
         </div>
       </div>
+
+      {alertEmails && (
+        <Card className="border-border/80">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Mail className="h-4 w-4 text-primary" />
+              Platform &amp; Feature Alert Emails
+            </CardTitle>
+            <CardDescription>
+              Choose who receives feature updates, beta rollout notices, and storefront checklist alerts (instead of emailing every team member).
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <NotificationEmailsForm
+              key={alertEmails.effective_emails.join(",")}
+              initial={alertEmails}
+              saving={alertEmailsMutation.isPending}
+              onSave={(payload) => alertEmailsMutation.mutate(payload)}
+            />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

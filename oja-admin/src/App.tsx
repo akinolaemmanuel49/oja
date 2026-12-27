@@ -391,20 +391,210 @@ function OverviewView({ onNavigate }: { onNavigate: (s: Section) => void }) {
   );
 }
 
+const PLAN_ORDER: Record<string, number> = {
+  free: 0,
+  growth: 1,
+  enterprise: 2,
+};
+
+function FeatureFlagCard({
+  feat,
+  tenants,
+  saving,
+  onSave,
+}: {
+  feat: AdminFeatureFlag;
+  tenants: AdminTenant[];
+  saving: boolean;
+  onSave: (payload: {
+    is_globally_enabled?: boolean;
+    is_beta?: boolean;
+    beta_plan_code?: "free" | "growth" | "enterprise" | null;
+    beta_tenant_ids?: string[];
+  }) => void;
+}) {
+  const [isBeta, setIsBeta] = useState(feat.is_beta);
+  const [betaPlan, setBetaPlan] = useState<"free" | "growth" | "enterprise">(
+    (feat.beta_plan_code as "free" | "growth" | "enterprise") ||
+      (feat.min_plan as "free" | "growth" | "enterprise") ||
+      "growth",
+  );
+  const [selectedTenants, setSelectedTenants] = useState<string[]>(
+    feat.beta_tenant_ids ?? [],
+  );
+
+  const qualifyingTenants = tenants.filter((t) => {
+    const tRank = PLAN_ORDER[t.plan_code] ?? 0;
+    const reqRank = PLAN_ORDER[betaPlan] ?? 0;
+    return tRank >= reqRank && (t.subscription_status === "active" || t.subscription_status === "trialing");
+  });
+
+  const toggleTenant = (tid: string) => {
+    setSelectedTenants((prev) =>
+      prev.includes(tid) ? prev.filter((id) => id !== tid) : [...prev, tid],
+    );
+  };
+
+  return (
+    <Card className="ring-1 ring-black/5 shadow-sm">
+      <CardContent className="space-y-4 py-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-sm">{feat.label}</span>
+              <Badge variant="outline" className="text-[10px] capitalize">
+                min: {feat.min_plan}
+              </Badge>
+              <Badge
+                variant={feat.is_globally_enabled ? "outline" : "warning"}
+                className="text-[10px]"
+              >
+                {feat.is_globally_enabled ? "Active" : "Disabled"}
+              </Badge>
+              {feat.is_beta && (
+                <Badge variant="secondary" className="text-[10px]">
+                  Beta · {feat.beta_plan_code}
+                </Badge>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">{feat.description}</p>
+            <p className="font-mono text-[11px] text-muted-foreground/70">{feat.code}</p>
+          </div>
+          <Switch
+            checked={feat.is_globally_enabled}
+            disabled={saving}
+            onCheckedChange={(checked) =>
+              onSave({ is_globally_enabled: checked })
+            }
+          />
+        </div>
+
+        <div className="rounded-lg border border-border/80 bg-muted/20 p-3 space-y-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="font-medium text-foreground">Beta Rollout</div>
+              <div className="text-[11px] text-muted-foreground">
+                Restrict to selected workspaces on a qualifying plan
+              </div>
+            </div>
+            <Switch
+              checked={isBeta}
+              disabled={saving}
+              onCheckedChange={setIsBeta}
+            />
+          </div>
+
+          {isBeta && (
+            <div className="space-y-2.5 pt-1 border-t border-border/60">
+              <div className="flex items-center gap-2">
+                <Label className="text-[11px] shrink-0">Required Plan:</Label>
+                <select
+                  value={betaPlan}
+                  onChange={(e) => {
+                    const nextPlan = e.target.value as "free" | "growth" | "enterprise";
+                    setBetaPlan(nextPlan);
+                    const reqRank = PLAN_ORDER[nextPlan] ?? 0;
+                    setSelectedTenants((prev) =>
+                      prev.filter((id) => {
+                        const t = tenants.find((x) => x.id === id);
+                        return t ? (PLAN_ORDER[t.plan_code] ?? 0) >= reqRank : false;
+                      }),
+                    );
+                  }}
+                  className="h-7 rounded border border-border bg-background px-2 text-xs capitalize"
+                >
+                  <option value="free">Starter (free+)</option>
+                  <option value="growth">Growth (growth+)</option>
+                  <option value="enterprise">Enterprise</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[11px] text-muted-foreground">
+                  Qualifying workspaces ({qualifyingTenants.length}):
+                </div>
+                {qualifyingTenants.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground italic">
+                    No active workspaces on {betaPlan} or higher.
+                  </p>
+                ) : (
+                  <div className="max-h-28 overflow-y-auto space-y-1 rounded border border-border/60 bg-background p-2">
+                    {qualifyingTenants.map((t) => (
+                      <label
+                        key={t.id}
+                        className="flex items-center justify-between gap-2 text-[11px] cursor-pointer"
+                      >
+                        <span className="flex items-center gap-1.5 truncate">
+                          <input
+                            type="checkbox"
+                            checked={selectedTenants.includes(t.id)}
+                            onChange={() => toggleTenant(t.id)}
+                          />
+                          <span className="truncate">{t.name}</span>
+                        </span>
+                        <span className="text-muted-foreground capitalize">
+                          {t.plan_code}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={saving}
+              onClick={() =>
+                onSave({
+                  is_beta: isBeta,
+                  beta_plan_code: isBeta ? betaPlan : null,
+                  beta_tenant_ids: isBeta ? selectedTenants : [],
+                })
+              }
+            >
+              Save Rollout
+            </Button>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function FeatureFlagsView() {
   const qc = useQueryClient();
   const { data = [], isLoading } = useQuery({
     queryKey: ["admin-features"],
     queryFn: fetchAdminFeatures,
   });
+  const { data: tenantsResp } = useQuery({
+    queryKey: ["admin-tenants-all"],
+    queryFn: () => fetchAdminTenants({ page: 1, page_size: 100 }),
+  });
+  const tenants = tenantsResp?.items ?? [];
 
   const mutation = useMutation({
-    mutationFn: ({ code, enabled }: { code: string; enabled: boolean }) =>
-      updateAdminFeature(code, enabled),
+    mutationFn: ({
+      code,
+      payload,
+    }: {
+      code: string;
+      payload: {
+        is_globally_enabled?: boolean;
+        is_beta?: boolean;
+        beta_plan_code?: "free" | "growth" | "enterprise" | null;
+        beta_tenant_ids?: string[];
+      };
+    }) => updateAdminFeature(code, payload),
     onSuccess: (updated) => {
       void qc.invalidateQueries({ queryKey: ["admin-features"] });
       toast.success(
-        `${updated.label} ${updated.is_globally_enabled ? "enabled" : "disabled"} globally`,
+        `${updated.label} updated (${updated.is_globally_enabled ? "active" : "disabled"}${updated.is_beta ? `, beta: ${updated.beta_plan_code}` : ""})`,
       );
     },
   });
@@ -412,8 +602,8 @@ function FeatureFlagsView() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Global Feature Kill-Switches"
-        description="Turn off any feature platform-wide immediately (overrides all plans and tenant overrides)."
+        title="Global Feature Kill-Switches & Beta Rollouts"
+        description="Toggle features platform-wide or roll out beta features to qualifying plan workspaces."
       />
       {isLoading ? (
         <div className="grid gap-3 md:grid-cols-2">
@@ -424,33 +614,13 @@ function FeatureFlagsView() {
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {data.map((feat: AdminFeatureFlag) => (
-            <Card key={feat.code} className="ring-1 ring-black/5 shadow-sm">
-              <CardContent className="flex items-start justify-between gap-4 py-4">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-sm">{feat.label}</span>
-                    <Badge variant="outline" className="text-[10px] capitalize">
-                      min: {feat.min_plan}
-                    </Badge>
-                    <Badge
-                      variant={feat.is_globally_enabled ? "outline" : "warning"}
-                      className="text-[10px]"
-                    >
-                      {feat.is_globally_enabled ? "Active" : "Disabled"}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{feat.description}</p>
-                  <p className="font-mono text-[11px] text-muted-foreground/70">{feat.code}</p>
-                </div>
-                <Switch
-                  checked={feat.is_globally_enabled}
-                  disabled={mutation.isPending}
-                  onCheckedChange={(checked) =>
-                    mutation.mutate({ code: feat.code, enabled: checked })
-                  }
-                />
-              </CardContent>
-            </Card>
+            <FeatureFlagCard
+              key={`${feat.code}-${feat.is_beta}-${feat.beta_plan_code ?? ""}-${feat.beta_tenant_ids?.join(",") ?? ""}`}
+              feat={feat}
+              tenants={tenants}
+              saving={mutation.isPending}
+              onSave={(payload) => mutation.mutate({ code: feat.code, payload })}
+            />
           ))}
         </div>
       )}
@@ -460,10 +630,12 @@ function FeatureFlagsView() {
 
 function PlanEditorCard({
   plan,
+  featureCatalog,
   onSave,
   saving,
 }: {
   plan: AdminPlan;
+  featureCatalog: AdminFeatureFlag[];
   onSave: (payload: Partial<AdminPlan>) => void;
   saving: boolean;
 }) {
@@ -474,7 +646,16 @@ function PlanEditorCard({
   const [maxProd, setMaxProd] = useState(String(plan.max_products));
   const [maxTeam, setMaxTeam] = useState(String(plan.max_team_members));
   const [feeBps, setFeeBps] = useState(String(plan.platform_fee_bps));
+  const [entitlementCodes, setEntitlementCodes] = useState<string[]>(
+    plan.entitlement_codes ?? [],
+  );
   const [active, setActive] = useState(plan.is_active);
+
+  const toggleFeatureCode = (code: string) => {
+    setEntitlementCodes((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
+    );
+  };
 
   return (
     <Card className="ring-1 ring-black/5 shadow-sm">
@@ -518,6 +699,24 @@ function PlanEditorCard({
           <Label className="text-xs">Platform Fee (bps, 100 = 1%)</Label>
           <Input type="number" value={feeBps} onChange={(e) => setFeeBps(e.target.value)} className="h-8 text-xs" />
         </div>
+        <div className="space-y-1.5">
+          <Label className="text-xs">Included Features</Label>
+          <div className="max-h-40 overflow-y-auto space-y-1.5 rounded-lg border border-border/80 bg-muted/20 p-2.5">
+            {featureCatalog.map((feat) => (
+              <label
+                key={feat.code}
+                className="flex items-center gap-2 text-xs cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={entitlementCodes.includes(feat.code)}
+                  onChange={() => toggleFeatureCode(feat.code)}
+                />
+                <span className="truncate">{feat.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
         <Button
           size="sm"
           variant="primary"
@@ -532,6 +731,7 @@ function PlanEditorCard({
               max_products: Number(maxProd),
               max_team_members: Number(maxTeam),
               platform_fee_bps: Number(feeBps),
+              entitlement_codes: entitlementCodes,
               is_active: active,
             })
           }
@@ -549,6 +749,10 @@ function PlansView() {
     queryKey: ["admin-plans"],
     queryFn: fetchAdminPlans,
   });
+  const { data: featureCatalog = [] } = useQuery({
+    queryKey: ["admin-features"],
+    queryFn: fetchAdminFeatures,
+  });
 
   const mutation = useMutation({
     mutationFn: ({ code, payload }: { code: string; payload: Partial<AdminPlan> }) =>
@@ -563,7 +767,7 @@ function PlansView() {
     <div className="space-y-6">
       <PageHeader
         title="Subscription Plans"
-        description="Modify pricing, resource quotas, and platform transaction fees in real time."
+        description="Modify pricing, resource quotas, platform fees, and included features in real time."
       />
       {isLoading ? (
         <div className="grid gap-4 lg:grid-cols-3">
@@ -575,8 +779,9 @@ function PlansView() {
         <div className="grid gap-4 lg:grid-cols-3">
           {data.map((plan) => (
             <PlanEditorCard
-              key={plan.code}
+              key={`${plan.code}-${plan.entitlement_codes?.join(",") ?? ""}`}
               plan={plan}
+              featureCatalog={featureCatalog}
               saving={mutation.isPending}
               onSave={(payload) => mutation.mutate({ code: plan.code, payload })}
             />
