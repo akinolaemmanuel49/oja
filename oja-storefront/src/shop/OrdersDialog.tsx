@@ -21,11 +21,26 @@ function formatDate(iso: string) {
   });
 }
 
-function OrderRow({ order, onNavigate }: { order: OrderOut; onNavigate?: () => void }) {
+function OrderRow({
+  order,
+  showStoreBadge,
+  onNavigate,
+}: {
+  order: OrderOut;
+  showStoreBadge?: boolean;
+  onNavigate?: () => void;
+}) {
   return (
     <div className="border border-gray-100 rounded-lg p-3">
-      <div className="flex items-center justify-between">
-        <span className="font-mono text-xs font-semibold text-gray-900">{order.order_number}</span>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-mono text-xs font-semibold text-gray-900">{order.order_number}</span>
+          {showStoreBadge && order.storefront_name && (
+            <span className="truncate rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600">
+              {order.storefront_name}
+            </span>
+          )}
+        </div>
         <span
           className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
             order.status === "paid"
@@ -96,31 +111,36 @@ function OrderRow({ order, onNavigate }: { order: OrderOut; onNavigate?: () => v
 
 export function OrdersDialog() {
   const { storefrontId, isOrdersOpen, setOrdersOpen, customer } = useShop();
-  const [orders, setOrders] = useState<OrderOut[]>([]);
+  const [scope, setScope] = useState<"store" | "all">("store");
+  const [storeOrders, setStoreOrders] = useState<OrderOut[]>([]);
+  const [allOrders, setAllOrders] = useState<OrderOut[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const hasPlatformAccount = Boolean(customer?.platform_customer);
 
   useEffect(() => {
     if (!isOrdersOpen || !storefrontId) return;
     let active = true;
     (async () => {
       setLoading(true);
-      const storeOrders = await fetchOrders(storefrontId).catch(() => [] as OrderOut[]);
-      let all: OrderOut[] = storeOrders;
-      if (customer?.platform_customer) {
-        const allOrders = await fetchAllOrders().catch(() => [] as OrderOut[]);
-        if (allOrders.length) {
-          all = allOrders;
-        }
+      const sOrders = await fetchOrders(storefrontId).catch(() => [] as OrderOut[]);
+      let pOrders: OrderOut[] = [];
+      if (hasPlatformAccount) {
+        pOrders = await fetchAllOrders().catch(() => [] as OrderOut[]);
       }
       if (active) {
-        setOrders(all);
+        setStoreOrders(sOrders);
+        setAllOrders(pOrders);
         setLoading(false);
       }
     })();
     return () => {
       active = false;
     };
-  }, [isOrdersOpen, storefrontId, customer?.platform_customer]);
+  }, [isOrdersOpen, storefrontId, hasPlatformAccount]);
+
+  const displayedOrders =
+    hasPlatformAccount && scope === "all" ? allOrders : storeOrders;
 
   return (
     <Sheet open={isOrdersOpen} onOpenChange={setOrdersOpen}>
@@ -129,20 +149,51 @@ export function OrdersDialog() {
           <SheetTitle className="flex items-center gap-2">
             <Package className="h-5 w-5" /> My Orders
           </SheetTitle>
+          {hasPlatformAccount && (
+            <div className="mt-2 flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setScope("store")}
+                className={`flex-1 rounded-md py-1.5 font-medium transition-colors ${
+                  scope === "store"
+                    ? "bg-white text-gray-900 shadow-sm"
+                    : "text-gray-500 hover:text-gray-800"
+                }`}
+              >
+                This store ({storeOrders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope("all")}
+                className={`flex-1 rounded-md py-1.5 font-medium transition-colors ${
+                  scope === "all"
+                    ? "bg-white text-gray-900 shadow-sm"
+                    : "text-gray-500 hover:text-gray-800"
+                }`}
+              >
+                All ọjà stores ({allOrders.length})
+              </button>
+            </div>
+          )}
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto px-4 py-2 space-y-3">
           {loading && (
             <div className="text-sm text-gray-500 text-center py-12">Loading orders…</div>
           )}
-          {!loading && orders.length === 0 && (
+          {!loading && displayedOrders.length === 0 && (
             <div className="text-center py-16">
               <PackageOpen className="h-12 w-12 mx-auto mb-3 text-gray-300" />
               <p className="text-gray-500">No orders yet</p>
             </div>
           )}
-          {orders.map((order) => (
-            <OrderRow key={order.id} order={order} onNavigate={() => setOrdersOpen(false)} />
+          {displayedOrders.map((order) => (
+            <OrderRow
+              key={order.id}
+              order={order}
+              showStoreBadge={hasPlatformAccount && scope === "all"}
+              onNavigate={() => setOrdersOpen(false)}
+            />
           ))}
         </div>
       </SheetContent>
