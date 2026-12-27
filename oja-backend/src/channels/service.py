@@ -142,7 +142,7 @@ def _enrich_campaign_row(row: Any) -> Dict[str, Any]:
 
 def _normalize_template_row(row: Any) -> Dict[str, Any]:
     data = dict(row)
-    for key in ("header_json", "footer_json", "theme_json", "transactional_json"):
+    for key in ("header_json", "footer_json", "theme_json"):
         data[key] = _parse_json_field(data.get(key)) or {}
     return data
 
@@ -274,7 +274,7 @@ MARK_CAMPAIGN_SENT = text("""
 
 GET_EMAIL_TEMPLATE_FOR_STOREFRONT = text("""
     SELECT id, storefront_id, name, header_json, footer_json, theme_json,
-           transactional_json, created_at, updated_at
+           created_at, updated_at
     FROM email_templates
     WHERE tenant_id = :tenant_id AND storefront_id = CAST(:storefront_id AS uuid)
     LIMIT 1
@@ -282,7 +282,7 @@ GET_EMAIL_TEMPLATE_FOR_STOREFRONT = text("""
 
 GET_EMAIL_TEMPLATE_DEFAULT = text("""
     SELECT id, storefront_id, name, header_json, footer_json, theme_json,
-           transactional_json, created_at, updated_at
+           created_at, updated_at
     FROM email_templates
     WHERE tenant_id = :tenant_id AND storefront_id IS NULL
     LIMIT 1
@@ -302,26 +302,24 @@ UPDATE_EMAIL_TEMPLATE = text("""
         header_json = CAST(:header_json AS jsonb),
         footer_json = CAST(:footer_json AS jsonb),
         theme_json = CAST(:theme_json AS jsonb),
-        transactional_json = COALESCE(CAST(:transactional_json AS jsonb), transactional_json),
         updated_at = NOW()
     WHERE id = :id
     RETURNING id, storefront_id, name, header_json, footer_json, theme_json,
-              transactional_json, created_at, updated_at
+              created_at, updated_at
 """)
 
 INSERT_EMAIL_TEMPLATE = text("""
     INSERT INTO email_templates (
         tenant_id, storefront_id, name, header_json, footer_json, theme_json,
-        transactional_json, created_at, updated_at
+        created_at, updated_at
     )
     VALUES (
         :tenant_id, CAST(:storefront_id AS uuid), :name,
         CAST(:header_json AS jsonb), CAST(:footer_json AS jsonb),
-        CAST(:theme_json AS jsonb),
-        COALESCE(CAST(:transactional_json AS jsonb), '{}'::jsonb), NOW(), NOW()
+        CAST(:theme_json AS jsonb), NOW(), NOW()
     )
     RETURNING id, storefront_id, name, header_json, footer_json, theme_json,
-              transactional_json, created_at, updated_at
+              created_at, updated_at
 """)
 
 
@@ -706,15 +704,11 @@ async def upsert_email_template_service(
         )
     ).mappings().first()
 
-    transactional_json = payload.get("transactional_json")
     params = {
         "name": (payload.get("name") or "").strip() or "Default Email Template",
         "header_json": json.dumps(payload.get("header_json") or {}),
         "footer_json": json.dumps(payload.get("footer_json") or {}),
         "theme_json": json.dumps(payload.get("theme_json") or {}),
-        "transactional_json": json.dumps(transactional_json)
-        if transactional_json is not None
-        else None,
     }
 
     if existing:

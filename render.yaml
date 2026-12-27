@@ -82,16 +82,3 @@ services:
         sync: false
       - key: VITE_APP_LOGO
         sync: false
-
-  - type: web
-    name: oja-admin
-    runtime: static
-    buildCommand: rm -rf node_modules package-lock.json && npm install && npm run build:admin
-    staticPublishPath: oja-admin/dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
-    envVars:
-      - key: VITE_API_URL
-        sync: false

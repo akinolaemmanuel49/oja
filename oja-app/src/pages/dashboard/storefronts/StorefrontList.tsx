@@ -7,17 +7,16 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { fetchStorefronts } from "@/api/storefronts/fetchStorefronts";
 import { getStorefrontPublicUrl } from "@/lib/storefrontUrl";
 import type { Storefront } from "@/types/storefront";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { AppLoader } from "@/components/loaders/AppLoader";
 import { QuotaBanner } from "@/components/billing/FeatureGate";
-import { PaginationBar } from "@/components/ui/PaginationBar";
 import { FadeUp } from "@oja/motion-design";
 import { motion } from "motion/react";
 
 export default function StorefrontList() {
   const navigate = useNavigate();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const page = 1;
+  const pageSize = 20;
   const { can } = usePermissions();
 
   const {
@@ -186,13 +185,6 @@ export default function StorefrontList() {
                     })}
                   </tbody>
                 </table>
-                <PaginationBar
-                  page={page}
-                  pageSize={pageSize}
-                  total={totalStorefrontCount}
-                  onPageChange={setPage}
-                  onPageSizeChange={setPageSize}
-                />
               </div>
             ) : (
               <div className="text-center py-12">

@@ -1,11 +1,9 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   BarChart3,
   Eye,
-  Package,
   ReceiptText,
   ShoppingBag,
   TrendingUp,
@@ -240,55 +238,15 @@ export default function AnalyticsPage() {
                 {(analytics?.most_viewed ?? []).length === 0 && (
                   <p className="text-sm text-muted-foreground">No view events recorded yet.</p>
                 )}
-                {analytics?.most_viewed.map((item, i) => {
-                  const hasVariants =
-                    item.product_type === "variable" &&
-                    item.min_price != null &&
-                    item.max_price != null;
-                  const priceLabel = hasVariants
-                    ? item.min_price === item.max_price
-                      ? money(item.min_price ?? 0)
-                      : `${money(item.min_price ?? 0)} – ${money(item.max_price ?? 0)}`
-                    : money(item.base_price ?? 0);
-                  return (
-                    <Link
-                      key={item.product_id}
-                      to={`/products/${item.product_id}`}
-                      className="group flex items-center justify-between gap-3 rounded-lg border border-transparent p-1.5 -mx-1.5 transition-colors hover:border-border hover:bg-muted/40"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-5 shrink-0 text-xs font-medium text-muted-foreground">
-                          #{i + 1}
-                        </span>
-                        <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md border bg-muted flex items-center justify-center">
-                          {item.main_image_url ? (
-                            <img
-                              src={item.main_image_url}
-                              alt={item.name ?? "Product"}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <Package className="h-4 w-4 text-muted-foreground" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-medium group-hover:underline">
-                            {item.name || `Product ${item.product_id.slice(0, 8)}`}
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            {priceLabel}
-                            {hasVariants && item.variant_count
-                              ? ` · ${item.variant_count} variants`
-                              : ""}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums">
-                        {item.views} views
-                      </span>
-                    </Link>
-                  );
-                })}
+                {analytics?.most_viewed.map((item, i) => (
+                  <div key={item.product_id} className="flex items-center justify-between gap-3 text-sm">
+                    <span className="truncate">
+                      <span className="mr-2 text-xs text-muted-foreground">#{i + 1}</span>
+                      <span className="font-mono text-xs">{item.product_id.slice(0, 8)}</span>
+                    </span>
+                    <span className="font-medium">{item.views} views</span>
+                  </div>
+                ))}
               </CardContent>
             </Card>
           </div>

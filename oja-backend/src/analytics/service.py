@@ -146,26 +146,15 @@ SUMMARY = text("""
 """)
 
 VIEW_COUNTS = text("""
-    SELECT
-        p.id AS product_id,
-        p.name,
-        p.main_image_url,
-        p.type AS product_type,
-        COALESCE(p.base_price, 0)::float AS base_price,
-        MIN(pv.price)::float AS min_price,
-        MAX(pv.price)::float AS max_price,
-        COUNT(DISTINCT pv.id)::int AS variant_count,
-        COUNT(DISTINCT e.id)::int AS views
+    SELECT e.product_id, COUNT(*)::int AS views
     FROM analytics_events e
     INNER JOIN storefronts sf ON sf.id = e.storefront_id
-    INNER JOIN products p ON p.id = e.product_id
-    LEFT JOIN product_variants pv ON pv.product_id = p.id
     WHERE sf.tenant_id = :tenant_id
       AND (CAST(:storefront_id AS uuid) IS NULL OR e.storefront_id = :storefront_id)
       AND e.event_type = 'product_view'
       AND e.created_at >= NOW() - (:days * INTERVAL '1 day')
       AND e.product_id IS NOT NULL
-    GROUP BY p.id, p.name, p.main_image_url, p.type, p.base_price
+    GROUP BY e.product_id
     ORDER BY views DESC
     LIMIT :limit
 """)

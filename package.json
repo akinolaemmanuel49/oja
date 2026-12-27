@@ -4,19 +4,16 @@
   "workspaces": [
     "packages/*",
     "oja-app",
-    "oja-storefront",
-    "oja-admin"
+    "oja-storefront"
   ],
   "scripts": {
     "install:all": "npm install --workspaces --include-workspace-root",
     "build:app": "npm run build --workspace=oja-app",
     "build:storefront": "npm run build --workspace=oja-storefront",
-    "build:admin": "npm run build --workspace=oja-admin",
-    "build:all": "npm run build:app && npm run build:storefront && npm run build:admin",
+    "build:all": "npm run build:app && npm run build:storefront",
     "lint:app": "npm run lint --workspace=oja-app",
     "lint:storefront": "npm run lint --workspace=oja-storefront",
-    "lint:admin": "npm run lint --workspace=oja-admin",
-    "lint:all": "npm run lint:app && npm run lint:storefront && npm run lint:admin"
+    "lint:all": "npm run lint:app && npm run lint:storefront"
   },
   "allowScripts": {},
   "dependencies": {
